@@ -1,3 +1,4 @@
+require("./build.cjs"); // Generate both standalone pages, including the local-only level 60 fixture.
 const assert = require("node:assert/strict");
 const { chromium } = require("playwright");
 const { pathToFileURL } = require("node:url");
@@ -38,7 +39,10 @@ async function run() {
         await p.locator(".gear-grid button").nth(0).click();
         continue;
       }
-      await p.getByText(text, { exact: true }).first().click();
+      await (text === "装备" ? p.locator("#sheet") : p)
+        .getByText(text, { exact: true })
+        .first()
+        .click();
     }
     assert.deepEqual(
       await p.evaluate(() => {
@@ -49,7 +53,7 @@ async function run() {
         return [
           s.level,
           s.bag.length,
-          Object.values(s.wear)[0].plus,
+          Object.values(player.wear)[0].plus,
           currentBuild().points[0],
           s.won[0],
         ];
@@ -77,6 +81,10 @@ async function run() {
         a: 0,
         v: 1,
       });
+      s = { ...s, job: 0, branch: 1, wear: {} };
+      delete s.characters;
+      delete s.activeId;
+      delete s.nextId;
       s.wear = { 0: item(0, 9), 1: item(6, 4) };
       s.bag = [
         item(0, 8),
@@ -87,9 +95,6 @@ async function run() {
       s.scroll = [5, 3, 2, 1, 3, 2, 1, 0, 2, 1, 0, 0];
       s.filter = 5; // Keep the test fixture stable while the UI is open.
       s.zone = 0;
-      s.job = 0;
-      s.branch = 1;
-      delete s.trees;
       s.skills = [1, 2, 3, 4, 5, 6, 7, 8];
       s.sp = 23;
       delete s.jobBranches;
@@ -105,34 +110,40 @@ async function run() {
     const click = async (text) =>
       p.getByText(text, { exact: true }).first().click();
     await click("角色");
-    await click("法师");
+    const member = (n, label) =>
+      p.locator(".member").nth(n).getByText(label, { exact: true }).click();
     await p.getByRole("button", { name: /元素术士/ }).click();
     assert.deepEqual(
       await p.evaluate(() => [
-        s.job,
-        s.branch,
+        player.job,
+        player.branch,
         s.bag.length,
-        Object.keys(s.wear),
+        Object.keys(player.wear),
       ]),
       [0, 1, 100, ["0", "1"]],
     );
-    await click("战士");
+    await member(0, "装备");
     assert.deepEqual(
-      await p.evaluate(() => [s.branch, s.wear[0].base]),
+      await p.evaluate(() => [player.branch, player.wear[0].base]),
       [1, 9],
     );
     await p.locator(".gear-grid button").nth(0).click();
     assert.equal(await p.getByText("换上", { exact: true }).count(), 2);
     await click("换上");
     assert.deepEqual(
-      await p.evaluate(() => [s.wear[0].base, s.bag.length]),
+      await p.evaluate(() => [player.wear[0].base, s.bag.length]),
       [22, 100],
     );
-    await click("法师");
+    await click("返回角色");
+    await member(1, "装备");
     await p.locator(".gear-grid button").nth(0).click();
     await click("穿戴");
     assert.deepEqual(
-      await p.evaluate(() => [s.job, s.wear[0].base, s.jobGear[1][0].base]),
+      await p.evaluate(() => [
+        player.job,
+        player.wear[0].base,
+        s.characters[1].wear[0].base,
+      ]),
       [0, 22, 55],
     );
     if (process.env.VIEW_PREVIEW)
@@ -148,31 +159,32 @@ async function run() {
     await click("使用");
     assert.deepEqual(
       await p.evaluate(() => [
-        s.job,
-        s.branch,
-        s.wear[0].plus,
-        s.jobGear[1][0].plus,
+        player.job,
+        player.branch,
+        player.wear[0].plus,
+        s.characters[1].wear[0].plus,
       ]),
       [0, 1, 0, 1],
     );
     await click("返回");
     await click("返回");
-    await click("切换出战");
+    await click("返回角色");
+    await member(1, "切换出战");
     await p.reload();
     assert.deepEqual(
       await p.evaluate(() => [
-        s.job,
-        s.branch,
-        s.wear[0].base,
-        s.jobGear[0][0].base,
+        player.job,
+        player.branch,
+        player.wear[0].base,
+        s.characters[0].wear[0].base,
       ]),
       [1, 0, 55, 22],
     );
     await click("角色");
-    assert.equal(await p.locator(".profession button").count(), 3);
+    assert.equal(await p.locator(".member").count(), 3);
     assert.deepEqual(
       await p.evaluate(() =>
-        Array.from(document.querySelectorAll(".profession button"), (b) =>
+        Array.from(document.querySelectorAll(".member"), (b) =>
           b.innerText.includes("分"),
         ),
       ),
@@ -185,7 +197,7 @@ async function run() {
       const check = (ok, msg) => {
         if (!ok) results.push(msg);
       };
-      function item(p, kind, job = s.job) {
+      function item(p, kind, job = player.job) {
         const d = catalog.find(
           (d) =>
             d.z === 0 &&
@@ -200,8 +212,8 @@ async function run() {
         selected = o;
         equip();
       }
-      const before = gearScore(0);
-      check(gearScore(2) === 0, "空配装评分");
+      const before = gearScore(s.characters[0]);
+      check(gearScore(s.characters[2]) === 0, "空配装评分");
       s.bag = [];
       setBranch(1);
       const attack = stat.atk;
@@ -214,12 +226,12 @@ async function run() {
       check(stat.a[16] === 8 && stat.atk === attack + 1, "圣典治疗");
       put(item(7, null, -1));
       put(item(8, null, -1));
-      const mageScore = gearScore(1);
-      check(before === gearScore(0), "其他职业评分不变");
-      choose(0);
+      const mageScore = gearScore(s.characters[1]);
+      check(before === gearScore(s.characters[0]), "其他职业评分不变");
+      switchCharacter(0 + 1);
       check(
-        !s.wear[7] &&
-          !s.wear[8] &&
+        !player.wear[7] &&
+          !player.wear[8] &&
           canWear(item(7, null, -1)) &&
           canWear(item(8, null, -1)),
         "通用首饰独立",
@@ -232,13 +244,15 @@ async function run() {
       s.bag = [two, ...Array.from({ length: 99 }, () => item(3))];
       selected = two;
 
-      const expected = gearScore(0) + candidates(0)[0].delta;
+      const expected = gearScore(s.characters[0]) + candidates(0)[0].delta;
       equip();
       check(
-        !s.wear[9] && s.bag.length === 101 && gearScore(0) === expected,
+        !player.wear[9] &&
+          s.bag.length === 101 &&
+          gearScore(s.characters[0]) === expected,
         "自动卸盾与评分一致",
       );
-      choose(2);
+      switchCharacter(2 + 1);
       check(
         catalog
           .filter((d) => d.p === 0 && d.job === 2)
@@ -250,22 +264,22 @@ async function run() {
         "披风来源",
       );
       for (const job of [0, 1, 2]) {
-        choose(job);
+        switchCharacter(job + 1);
         for (let p = 1; p <= 5; p++)
           for (const j of [0, 1, 2])
             check(canWear(item(p, null, j)) === (j === job), "职业护甲");
       }
-      check(mageScore === gearScore(1), "换系评分稳定");
-      choose(1);
+      check(mageScore === gearScore(s.characters[1]), "换系评分稳定");
+      switchCharacter(1 + 1);
       return results;
     });
     assert.deepEqual(checks, []);
     await p.reload();
     assert.deepEqual(
       await p.evaluate(() => [
-        s.wear[9].id,
-        s.jobGear[0][9] === undefined,
-        gearScore(2),
+        player.wear[9].id,
+        s.characters[0].wear[9] === undefined,
+        gearScore(s.characters[2]),
       ]),
       [101, true, 0],
     );
@@ -343,7 +357,7 @@ async function run() {
       );
       assert.ok(entries.every((t) => t.includes("通用") || t.includes(job)));
     }
-    assert.equal(await p.evaluate(() => s.job), 1);
+    assert.equal(await p.evaluate(() => player.job), 1);
     if (process.env.BOOK_PREVIEW)
       await p.screenshot({ path: process.env.BOOK_PREVIEW });
     const craftBtn = p.getByRole("button", { name: "制作 15" }).last();
@@ -354,7 +368,7 @@ async function run() {
     await click("锁定");
     await click("返回制作");
     assert.deepEqual(
-      await p.evaluate(() => [page, bookZone, viewJob, $("sheet").scrollTop]),
+      await p.evaluate(() => [page, bookZone, bookJob, $("sheet").scrollTop]),
       [4, 1, 0, offset],
     );
     await craftBtn.click();
@@ -372,15 +386,15 @@ async function run() {
           plus: bonus ? 2 : 0,
         });
         closePanel();
-        s.wear[0] = piece(10, 6);
+        player.wear[0] = piece(10, 6);
         s.bag = [piece(12, 0), piece(9, 9)];
         const list = candidates(0);
-        panel(0);
+        panel(10);
         return [
           list[0].item.base,
           list[0].baseDelta > 0,
           list[0].delta < 0,
-          s.wear[0].bonus,
+          player.wear[0].bonus,
         ];
       }),
       [12, true, true, 6],
@@ -495,12 +509,11 @@ async function run() {
       await p.evaluate(() => [
         s.gold,
         s.level,
-        s.trees,
-        s.wear,
-        s.jobGear,
+        s.characters,
+        s.activeId,
         s.bag,
       ]),
-      ["gold", "level", "trees", "wear", "jobGear", "bag"].map(
+      ["gold", "level", "characters", "activeId", "bag"].map(
         (k) => backup.state[k],
       ),
     );
@@ -510,20 +523,37 @@ async function run() {
         if (!ok) failures.push(msg);
       };
       const legacy = structuredClone(s);
+      Object.assign(legacy, {
+        job: player.job,
+        branch: player.branch,
+        wear: player.wear,
+        jobGear: s.characters.map((r) => (r === player ? {} : r.wear)),
+        jobBranches: s.characters.map((r) => r.branch),
+        trees: s.characters.map((r) => r.trees),
+      });
+      for (const k of ["characters", "activeId", "nextId"]) delete legacy[k];
+      const migrated = readSave(
+        JSON.stringify({ format: "windbell-v2", state: legacy }),
+      );
+      check(
+        JSON.stringify(migrated.characters) === JSON.stringify(s.characters) &&
+          migrated.activeId === s.activeId,
+        "二版迁移",
+      );
       delete legacy.trees;
       legacy.sp = 0;
       legacy.skills = Array(8).fill(1);
       check(
-        validTrees(
-          readSave(JSON.stringify({ format: "windbell-v1", state: legacy })),
-        ),
+        readSave(
+          JSON.stringify({ format: "windbell-v1", state: legacy }),
+        ).characters.every((r) => validPlans(r.trees, s.level)),
         "旧版导入",
       );
       const bad = structuredClone(s);
-      bad.trees[0][0].points[0] = 99;
+      bad.characters[0].trees[0].points[0] = 99;
       let rejected = false;
       try {
-        readSave(JSON.stringify({ format: "windbell-v2", state: bad }));
+        readSave(JSON.stringify({ format: "windbell-v3", state: bad }));
       } catch {
         rejected = true;
       }
@@ -543,9 +573,9 @@ async function run() {
       s.zone = 5;
       for (let j = 0; j < 3; j++)
         for (let b = 0; b < 2; b++) {
-          choose(j);
+          switchCharacter(j + 1);
           setBranch(b);
-          s.trees[j][b + 1] = recommended(60, b);
+          s.characters[j].trees[b + 1] = recommended(60, b);
           const plan = currentBuild();
           check(remaining(plan, 60).join() === "0,0", "点数上限");
           const invalid = structuredClone(plan);
@@ -580,7 +610,7 @@ async function run() {
           );
           for (let i = 0; i < 8; i++) tick(Date.now() + i * 1000);
         }
-      choose(0);
+      switchCharacter(0 + 1);
       setBranch(0);
       closePanel();
       return failures;
@@ -597,20 +627,20 @@ async function run() {
     await click("推荐");
     await click("确认加点");
     await click("盾卫骑士");
-    assert.equal(await p.evaluate(() => s.branch), 0);
+    assert.equal(await p.evaluate(() => player.branch), 0);
     await click("重置");
     await click("确认加点");
     await p.reload();
     assert.deepEqual(
       await p.evaluate(() => [
-        s.trees[0][1].points[7],
-        s.trees[0][2].points[7],
-        s.trees[2][1].points[7],
+        s.characters[0].trees[1].points[7],
+        s.characters[0].trees[2].points[7],
+        s.characters[2].trees[1].points[7],
       ]),
       [30, 0, 30],
     );
     await p.evaluate(() => {
-      s.trees[0][0] = recommended(29, -1);
+      s.characters[0].trees[0] = recommended(29, -1);
       setBranch(1);
       closePanel();
     });
@@ -637,9 +667,77 @@ async function run() {
     });
     if (process.env.SKILL_PREVIEW)
       await p.screenshot({ path: process.env.SKILL_PREVIEW });
+    await p.goto(pathToFileURL(__dirname + "/windbell-max.html").href);
+    assert.deepEqual(await p.locator("#nav button").allTextContents(), [
+      "角色",
+      "装备",
+      "技能",
+      "背包",
+      "图鉴",
+    ]);
+    await p.locator("#place").click();
+    assert.equal(await p.evaluate(() => page), 3);
+    await click("✕");
+    await click("角色");
+    await click("＋ 新增角色");
+    await p.locator(".createRole").first().click();
+    assert.equal(await p.locator(".member").count(), 4);
+    await member(3, "狂刃战士");
+    await member(3, "技能");
+    assert.equal(await p.locator(".profession").count(), 0);
+    assert.deepEqual(
+      await p.evaluate(() => [
+        s.level,
+        s.activeId,
+        currentBuild().points[7],
+        draft.points[7],
+      ]),
+      [60, 1, 30, 0],
+    );
+    await click("＋");
+    await click("确认加点");
+    await click("返回角色");
+    await member(3, "装备");
+    assert.equal(await p.locator(".profession").count(), 0);
+    await p.locator('[data-part="0"]').click();
+    await click("穿戴");
+    await click("返回角色");
+    await member(3, "切换出战");
+    await p.reload();
+    assert.deepEqual(
+      await p.evaluate(() => [
+        s.activeId,
+        def(player.wear[0]).kind,
+        currentBuild().points[0],
+        currentBuild().points[7],
+        currentBuild(s.characters[0]).points[7],
+        def(s.characters[0].wear[0]).kind,
+      ]),
+      [4, "单手", 1, 0, 30, "双手"],
+    );
+    await click("角色");
+    p.once("dialog", (d) => d.dismiss());
+    await member(3, "删除");
+    assert.equal(await p.locator(".member").count(), 4);
+    for (const n of [3, 2, 1]) {
+      p.once("dialog", (d) => d.accept());
+      await member(n, "删除");
+      assert.equal(await p.locator(".member").count(), n);
+    }
+    assert.ok(await p.getByText("删除", { exact: true }).isDisabled());
+    await p.reload();
+    assert.deepEqual(
+      await p.evaluate(() => [
+        s.activeId,
+        s.characters.length,
+        currentBuild().points[7],
+        s.bag.some((o) => def(o).job === 0 && def(o).kind === "单手" && o.lock),
+      ]),
+      [1, 1, 30, true],
+    );
     assert.deepEqual(errors, []);
     console.log(
-      "通过：装备、强化、技能、首领、离线收益、存档、等级上限、职业配装、武器互斥、整套评分、后台强化、卷轴迁移、背包保留数量、评分淘汰、筛选、职业图鉴、制作返回、双重评分、自动战斗、冷却动画、存档导入导出、错误文件保护、六分支技能、长按加点、洗点和前置校验",
+      "通过：角色增删、同职业切换、共享背包、装备、强化、技能、首领、离线收益、存档、等级上限、职业配装、武器互斥、整套评分、后台强化、卷轴迁移、背包保留数量、评分淘汰、筛选、职业图鉴、制作返回、双重评分、自动战斗、冷却动画、存档导入导出、错误文件保护、六分支技能、长按加点、洗点和前置校验",
     );
   } finally {
     await browser.close();

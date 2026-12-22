@@ -403,6 +403,52 @@
       border-radius: 6px;
       font-size: 3.5cqw;
     }
+    .member .branchTabs {
+      margin-top: 1.5cqw;
+    }
+    .member .branchTabs button:disabled {
+      opacity: 1;
+      background: #4a3d31;
+      color: #ffda85;
+      box-shadow: inset 0 0 0 1px #d99e53;
+    }
+    .member.deployed {
+      border-color: #ffc262;
+      box-shadow: inset 3px 0 #ffc262;
+    }
+    .identity {
+      display: flex;
+      gap: 2cqw;
+      align-items: center;
+      line-height: 1.55;
+    }
+    .identity .icon {
+      width: 11cqw;
+      height: 11cqw;
+      background: #203451;
+      border-radius: 8px;
+      image-rendering: pixelated;
+    }
+    .createRole {
+      width: 100%;
+    }
+    .online {
+      color: #93efb4;
+      padding-right: 2cqw;
+    }
+    .memberActions {
+      display: grid;
+      grid-template-columns: 2fr 2fr 1.3fr;
+      gap: 1.5cqw;
+      margin-top: 1.5cqw;
+    }
+    .memberActions .action {
+      margin: 0;
+      padding: 1.6cqw;
+    }
+    .memberActions .action:last-child {
+      color: #ffb7ae;
+    }
     .gear-grid {
       display: grid;
       grid-template-columns: repeat(2, minmax(0, 1fr));

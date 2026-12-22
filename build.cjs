@@ -17,15 +17,14 @@ function prepareMaxLevel() {
   s.gold = 100000;
   s.ore = 1000;
   s.scroll.fill(50);
-  s.branch = 0;
-  s.jobBranches.fill(0);
-  s.trees = jobs.map(() => [-1, 0, 1].map((b) => recommended(60, b)));
   const gear = (d) => {
     if (!s.seen.includes(d.id)) s.seen.push(d.id);
     return { ...make(d, 3), a: 0, v: 2 };
   };
-  for (let job = 0; job < jobs.length; job++) {
-    const outfit = job === s.job ? s.wear : s.jobGear[job];
+  for (const role of s.characters) {
+    const { wear: outfit, job } = role;
+    role.branch = 0;
+    role.trees = [-1, 0, 1].map((b) => recommended(60, b));
     for (const d of catalog) {
       if (d.z !== s.zone || (d.job >= 0 && d.job !== job)) continue;
       if (
@@ -37,7 +36,7 @@ function prepareMaxLevel() {
       } else if (!outfit[d.p]) outfit[d.p] = gear(d);
     }
   }
-  s.hp = statsFor(s.wear).hp;
+  s.hp = statsFor(player.wear).hp;
 }
 const init = "let stat = recalc()";
 if (!html.includes(init) || !html.includes('key = "bells-v1"')) {

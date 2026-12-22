@@ -75,16 +75,11 @@ function legal(build, level, branch) {
     }) && remaining(build, level)[1] >= 0
   );
 }
-function validTrees(v) {
+function validPlans(row, level) {
   return (
-    Array.isArray(v.trees) &&
-    v.trees.length === 3 &&
-    v.trees.every(
-      (row) =>
-        Array.isArray(row) &&
-        row.length === 3 &&
-        row.every((b, t) => legal(b, v.level, t - 1)),
-    )
+    Array.isArray(row) &&
+    row.length === 3 &&
+    row.every((b, t) => legal(b, level, t - 1))
   );
 }
 function migrateTrees(v) {
@@ -98,14 +93,14 @@ function migrateTrees(v) {
   delete v.sp;
 }
 // A deliberately reset branch must stay empty when selected again.
-function initialPlan(job, branch) {
-  const build = s.trees[job][branch + 1];
+function initialPlan(role, branch) {
+  const build = role.trees[branch + 1];
   return branch < 0 || build.configured || build.points.some(Boolean)
     ? build
-    : s.trees[job][0];
+    : role.trees[0];
 }
-function currentBuild(job = s.job) {
-  return s.trees[job][s.jobBranches[job] + 1];
+function currentBuild(role = player) {
+  return role.trees[role.branch + 1];
 }
 function skillLabel(j, b, i) {
   return i < 6 ? skillNames[j][i] : branchSkills[j][b][i - 6];
@@ -174,7 +169,7 @@ const effects = [
     "同层穿透，伙伴从另一层夹击",
   ],
 ];
-function activeSpec(j, b, slot, build = currentBuild(j)) {
+function activeSpec(j, b, slot, build = currentBuild()) {
   const p = build.points;
   const advanced = b >= 0 && p[slot + 6] > 0 && !build.original[slot];
   const i = slot + (advanced ? 6 : 0),
@@ -316,21 +311,20 @@ let draft,
   showSecond,
   expanded = -1,
   repeatTimer;
-function startDraft(job, branch = s.jobBranches[job], second = branch >= 0) {
-  editJob = job;
+function startDraft(branch = viewed.branch, second) {
+  editJob = viewed.job;
   editBranch = branch;
-  showSecond = second;
-  draft = structuredClone(initialPlan(job, branch));
+  draft = structuredClone(initialPlan(viewed, branch));
+  showSecond = second ?? (branch >= 0 && draft.points.some(Boolean));
   expanded = -1;
 }
-function switchDraft(job, branch) {
+function switchDraft(branch) {
   if (
-    JSON.stringify(draft) !==
-      JSON.stringify(initialPlan(editJob, editBranch)) &&
+    JSON.stringify(draft) !== JSON.stringify(initialPlan(viewed, editBranch)) &&
     !confirm("放弃尚未确认的加点？")
   )
     return;
-  startDraft(job, branch);
+  startDraft(branch);
   panel(2);
   $("sheet").scrollTop = 0;
 }
@@ -371,8 +365,8 @@ function holdPoint(e, i, amount) {
 function applyDraft() {
   if (!legal(draft, s.level, editBranch)) return;
   draft.configured = true;
-  s.trees[editJob][editBranch + 1] = structuredClone(draft);
-  if (editJob === s.job && editBranch === s.branch) {
+  viewed.trees[editBranch + 1] = structuredClone(draft);
+  if (viewed === player && editBranch === player.branch) {
     refreshSkills();
     aim();
   }
@@ -490,20 +484,13 @@ function skillRow(i) {
 }
 function skillPanel() {
   const [a, b] = remaining(draft, s.level);
-  const current = editJob === s.job && editBranch === s.branch;
-  let t =
-    '<div class="profession">' +
-    jobs
-      .map((j, k) => btn(j, "switchDraft(" + k + ")", k !== editJob))
-      .join("") +
-    "</div>";
+  const current = viewed === player && editBranch === player.branch;
+  let t = "";
   if (s.level >= 30)
     t +=
       '<div class="branchTabs">' +
       branches[editJob]
-        .map((j, k) =>
-          btn(j, "switchDraft(editJob," + k + ")", editBranch !== k),
-        )
+        .map((j, k) => btn(j, "switchDraft(" + k + ")", editBranch !== k))
         .join("") +
       "</div>";
   t +=
@@ -536,7 +523,7 @@ function skillPanel() {
     preview.join("　＋　") +
     "</b></div>";
   t += "<small>点名称看成长 · 长按加减 · 二转 SP 可补一转</small>";
-  if (editBranch >= 0 && !current)
+  if (editBranch >= 0 && editBranch !== viewed.branch)
     t +=
       "<br><small>确认只保存方案，去角色页选择「" +
       branches[editJob][editBranch] +
@@ -551,7 +538,7 @@ function skillPanel() {
       true,
       s.level < 10,
     ) +
-    btn("取消", "startDraft(editJob,editBranch,showSecond);panel(2)", true) +
+    btn("取消", "startDraft(editBranch,showSecond);panel(2)", true) +
     btn("确认加点", "applyDraft()", false, s.level < 10) +
     "</div>";
   return t;

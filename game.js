@@ -71,7 +71,7 @@ let s = data || {
   hat: true,
   time: Date.now(),
 };
-migrateTrees(s);
+
 s.keepCount ??= 3;
 // Merge retired 40% rolls into 70% rolls within the same equipment category.
 if (s.scroll.length === 12) {
@@ -83,9 +83,6 @@ if (s.scroll.length === 12) {
 }
 const rates = [100, 70, 15],
   gains = [1, 2, 6];
-// Older saves only have the active job and its branch.
-s.jobGear ??= jobs.map(() => ({}));
-s.jobBranches ??= jobs.map((_, i) => (i === s.job ? s.branch : -1));
 const pick = (n) => Math.floor(Math.random() * n),
   clamp = (v, a, b) => Math.min(b, Math.max(v, a)),
   fmt = (n) => n.toLocaleString("en-US");
@@ -168,7 +165,32 @@ function migrateGear() {
   }
   s.gearVersion = 2;
 }
-migrateGear();
+function migrateCharacters(v) {
+  migrateTrees(v);
+  v.characters = jobs.map((_, job) => ({
+    id: job + 1,
+    job,
+    branch: job === v.job ? v.branch : (v.jobBranches?.[job] ?? -1),
+    wear: job === v.job ? v.wear : (v.jobGear?.[job] ?? {}),
+    trees: v.trees[job],
+  }));
+  v.activeId = v.job + 1;
+  v.nextId = jobs.length + 1;
+  for (const k of ["job", "branch", "wear", "jobGear", "jobBranches", "trees"])
+    delete v[k];
+}
+if (!s.characters) {
+  migrateGear();
+  migrateCharacters(s);
+}
+const activeCharacter = (state) =>
+  state.characters.find((r) => r.id === state.activeId);
+let player = activeCharacter(s),
+  viewed = player;
+function roleName(r) {
+  return r.branch < 0 ? jobs[r.job] : branches[r.job][r.branch];
+}
+
 function gearType(d) {
   const effect = {
     盾牌: "盾牌 · 减伤 25%",
@@ -213,8 +235,8 @@ function make(d, q) {
     bonus: 0,
   };
 }
-function statsFor(wear, job = s.job) {
-  const branch = s.jobBranches[job];
+function statsFor(wear, role = player) {
+  const { job, branch } = role;
   let a = Array(20).fill(0),
     atk = 8 + s.level * 3,
     hp = 100 + 20 * s.level,
@@ -235,7 +257,7 @@ function statsFor(wear, job = s.job) {
     if (count >= 2) atk += 10;
     if (count >= 3) a[2] += 10;
   }
-  const p = currentBuild(job).points;
+  const p = currentBuild(role).points;
   let block = wear[9] && def(wear[9]).kind === "盾牌" ? 0.25 : 0;
   atk += a[0] + a[[10, 12, 11][job]] * 2 + p[2] * 2;
   hp += a[1] * 10;
@@ -275,7 +297,7 @@ function statsFor(wear, job = s.job) {
   };
 }
 function recalc() {
-  const result = statsFor(s.wear);
+  const result = statsFor(player.wear);
   s.hp = Math.min(result.hp, s.hp);
   return result;
 }
@@ -307,7 +329,7 @@ function save() {
 function exportSave() {
   const time = Date.now();
   const file = new Blob(
-    [JSON.stringify({ format: "windbell-v2", state: { ...s, time } })],
+    [JSON.stringify({ format: "windbell-v3", state: { ...s, time } })],
     { type: "application/json" },
   );
   const url = URL.createObjectURL(file);
@@ -361,38 +383,61 @@ function readSave(text) {
       (!w[9] || j === 1 || (j === 0 && w[0] && def(w[0]).kind === "单手"))
     );
   }
+  function validCharacters() {
+    if (format === "windbell-v3") {
+      return (
+        int(v.nextId, 2, Number.MAX_SAFE_INTEGER - 1) &&
+        list(
+          v.characters,
+          null,
+          (r) =>
+            record(r) &&
+            int(r.id, 1, v.nextId - 1) &&
+            int(r.job, 0, 2) &&
+            int(r.branch, -1, v.level >= 30 ? 1 : -1) &&
+            outfit(r.wear, r.job) &&
+            validPlans(r.trees, v.level),
+        ) &&
+        new Set(v.characters.map((r) => r.id)).size === v.characters.length &&
+        activeCharacter(v)
+      );
+    }
+    return (
+      int(v.job, 0, 2) &&
+      list(v.jobBranches, 3, (x) => int(x, -1, v.level >= 30 ? 1 : -1)) &&
+      v.branch === v.jobBranches[v.job] &&
+      outfit(v.wear, v.job) &&
+      list(v.jobGear, 3, record) &&
+      v.jobGear.every(outfit) &&
+      !Object.keys(v.jobGear[v.job]).length &&
+      (format === "windbell-v1"
+        ? list(v.skills, 8, (x) => int(x, 0, 10)) &&
+          int(v.sp) &&
+          v.trees === undefined
+        : format === "windbell-v2" &&
+          list(v.trees, 3, (row) => validPlans(row, v.level)))
+    );
+  }
   if (
-    !["windbell-v1", "windbell-v2"].includes(format) ||
     !record(v) ||
     v.gearVersion !== 2 ||
     !int(v.time, 1, 8640000000000000) ||
     !int(v.level, 1, 60) ||
-    !int(v.job, 0, 2) ||
     !int(v.zone, 0, zones.length - 1) ||
     ![v.exp, v.gold, v.hp, v.ore, v.kills].every((x) => int(x)) ||
     !int(v.filter, 0, 3) ||
     !int(v.keepCount, 1, 10) ||
     typeof v.auto !== "boolean" ||
     typeof v.hat !== "boolean" ||
-    !list(v.jobBranches, 3, (x) => int(x, -1, 1)) ||
-    v.branch !== v.jobBranches[v.job] ||
-    (format === "windbell-v1"
-      ? !list(v.skills, 8, (x) => int(x, 0, 10)) ||
-        !int(v.sp) ||
-        v.trees !== undefined
-      : !validTrees(v)) ||
     !list(v.scroll, 9, int) ||
     !list(v.cooldowns, 3, int) ||
     !list(v.won, null, (x) => int(x, 0, zones.length - 1)) ||
     !list(v.seen, null, (x) => int(x, 0, catalog.length - 1)) ||
     !list(v.bag, null, gear) ||
-    !outfit(v.wear, v.job) ||
-    !list(v.jobGear, 3, record) ||
-    !v.jobGear.every(outfit) ||
-    Object.keys(v.jobGear[v.job]).length
+    !validCharacters()
   )
     throw new Error("invalid save");
-  migrateTrees(v);
+  if (format !== "windbell-v3") migrateCharacters(v);
   return v;
 }
 async function importSave(input) {
@@ -406,10 +451,14 @@ async function importSave(input) {
   } catch {
     return toast("存档无效或版本不兼容，未覆盖进度");
   }
+  const restored = activeCharacter(next);
   if (
     !confirm(
       "导入 " +
-        jobs[next.job] +
+        roleName(restored) +
+        " · " +
+        next.characters.length +
+        " 个角色" +
         " Lv." +
         next.level +
         " · 背包 " +
@@ -427,12 +476,8 @@ async function importSave(input) {
       next.time +
         (i === 2
           ? 5000
-          : activeSpec(
-              next.job,
-              next.branch,
-              i,
-              next.trees[next.job][next.branch + 1],
-            ).cd * 1000),
+          : activeSpec(restored.job, restored.branch, i, currentBuild(restored))
+              .cd * 1000),
     ),
   );
   try {
@@ -451,11 +496,12 @@ function protectedGear(item) {
 // Score a single piece against an empty loadout. Shared gear uses its best eligible job.
 function itemScore(item) {
   const d = def(item);
-  const score = (job) =>
-    rating(statsFor({ [d.p]: item }, job)) - rating(statsFor({}, job));
-  return d.job < 0
-    ? Math.max(...jobs.map((_, job) => score(job)))
-    : score(d.job);
+  const score = (role) =>
+    rating(statsFor({ [d.p]: item }, role)) - rating(statsFor({}, role));
+  const roles = s.characters.filter((r) => d.job < 0 || r.job === d.job);
+  return roles.length
+    ? Math.max(...roles.map(score))
+    : score({ job: d.job, branch: -1, trees: [emptyBuild()] });
 }
 function storeGear(item) {
   s.bag.push(item);
@@ -497,7 +543,7 @@ function drop(rare = false) {
     (d) =>
       d.z === s.zone &&
       (rare ? d.set : !d.set) &&
-      (d.job < 0 || d.job === s.job),
+      (d.job < 0 || d.job === player.job),
   );
 
   let n = pick(100);
@@ -595,7 +641,9 @@ const icons = Object.fromEntries(
     "role",
     "bag",
     "sword",
-    "map",
+    "armor",
+    "mage",
+    "archer",
     "book",
     "gear",
     "slash",
@@ -617,10 +665,18 @@ const titles = [
   "强化",
   "离线收获",
   "换装",
+  "装备",
+  "新增角色",
 ];
-$("nav").innerHTML = ["role", "bag", "sword", "map", "book"]
+$("nav").innerHTML = [
+  ["role", 0],
+  ["armor", 10],
+  ["sword", 2],
+  ["bag", 1],
+  ["book", 4],
+]
   .map(
-    (k, i) =>
+    ([k, i]) =>
       '<button onclick="panel(' +
       i +
       ')">' +
@@ -630,8 +686,8 @@ $("nav").innerHTML = ["role", "bag", "sword", "map", "book"]
   )
   .join("");
 const durations = [
-  activeSpec(s.job, s.branch, 0).cd * 1000,
-  activeSpec(s.job, s.branch, 1).cd * 1000,
+  activeSpec(player.job, player.branch, 0).cd * 1000,
+  activeSpec(player.job, player.branch, 1).cd * 1000,
   5000,
 ];
 const cd = (s.cooldowns ??= [0, 0, 0]);
@@ -702,9 +758,9 @@ function hud() {
   let char =
     s.level < 10
       ? "初心者"
-      : s.branch < 0
-        ? jobs[s.job]
-        : branches[s.job][s.branch];
+      : player.branch < 0
+        ? jobs[player.job]
+        : branches[player.job][player.branch];
   $("stats").innerHTML =
     '<div class="row"><b>Lv.' +
     s.level +
@@ -718,12 +774,14 @@ function hud() {
     " " +
     (s.gold > 99999 ? (s.gold / 10000).toFixed(1) + "万" : fmt(s.gold));
   $("place").innerHTML =
-    s.level >= levels[s.zone] + 16
-      ? "换图继续升级 ›"
-      : "<b>" + (s.zone + 1) + "-1</b> " + zones[s.zone];
+    "<b>" +
+    (s.zone + 1) +
+    "-1</b> " +
+    zones[s.zone] +
+    (s.level < 60 && s.level >= levels[s.zone] + 16 ? " · 换图" : " ›");
   $("xp").firstChild.style.width =
     (s.level === 60 ? 100 : (s.exp / need()) * 100) + "%";
-  $("nav").children[1].className = s.bag.length ? "dot" : "";
+  $("nav").children[3].className = s.bag.length ? "dot" : "";
   $("nav").children[2].className = remaining(currentBuild(), s.level).some(
     (n) => n > 0,
   )
@@ -747,7 +805,14 @@ function hud() {
   c.clearRect(0, 0, 30, 30);
   c.save();
   c.scale(1.4, 1.4);
-  hero(10, 24, s.job, 0, hat(), s.wear[9] && def(s.wear[9]).kind);
+  hero(
+    10,
+    24,
+    player.job,
+    0,
+    hat(),
+    player.wear[9] && def(player.wear[9]).kind,
+  );
   c.restore();
   c = ctx;
 }
@@ -765,7 +830,7 @@ function meter(v, m, col) {
   );
 }
 function hat() {
-  return s.hat && s.wear[1] ? colors[s.wear[1].q] : null;
+  return s.hat && player.wear[1] ? colors[player.wear[1].q] : null;
 }
 function toast(t) {
   $("toast").innerHTML = "<span>" + t + "</span>";
@@ -806,14 +871,10 @@ const desc = (o) =>
   ([0, 10, 11, 12, 15, 16, 19].includes(o.a) ? "" : "%") +
   (o.lock ? "　已锁定" : "") +
   "</small>";
-let viewJob = s.job,
-  displayedBag = [];
-function loadout(job = viewJob) {
-  return job === s.job ? s.wear : s.jobGear[job];
-}
-function preview(job) {
-  viewJob = job;
-  panel(0);
+let displayedBag = [],
+  bookJob = player.job;
+function loadout() {
+  return viewed.wear;
 }
 // Loot may replace a bag entry while a menu is open. Resolve the actual displayed item.
 let pickerScroll = null;
@@ -832,7 +893,8 @@ function closePanel() {
   stopRepeat();
   finishCraft();
   pickerScroll = null;
-  viewJob = s.job;
+  viewed = player;
+  bookJob = player.job;
   selected = null;
   displayedBag = [];
   page = -1;
@@ -843,34 +905,130 @@ function closePanel() {
 $("shade").onclick = (e) => {
   if (e.target === $("shade")) closePanel();
 };
-function choose(job) {
-  viewJob = job;
-  if (job === s.job) return;
-  s.jobGear[s.job] = s.wear;
-  s.wear = s.jobGear[job];
-  s.jobGear[job] = {};
-  s.job = job;
-  s.branch = s.jobBranches[job];
+function manage(id, i) {
+  viewed = s.characters.find((r) => r.id === id);
+  bookJob = viewed.job;
+  panel(i);
+}
+function addCharacter(job) {
+  const id = s.nextId++;
+  s.characters.push({
+    id,
+    job,
+    branch: -1,
+    wear: {},
+    trees: Array.from({ length: 3 }, emptyBuild),
+  });
+  panel(0);
+  $("sheet").scrollTop = $("sheet").scrollHeight;
+  toast("已新增 " + jobs[job] + " #" + id);
+}
+function switchCharacter(id) {
+  player = viewed = s.characters.find((r) => r.id === id);
+  s.activeId = id;
+  bookJob = player.job;
   refreshSkills();
   aim();
   panel(0);
 }
-function setBranch(index) {
-  if (s.level < 30) return;
-  const plan = structuredClone(initialPlan(viewJob, index));
-  plan.configured = true;
-  s.trees[viewJob][index + 1] = plan;
-  s.jobBranches[viewJob] = index;
-  if (viewJob === s.job) {
-    s.branch = index;
-    refreshSkills();
+function removeCharacter(id) {
+  const r = s.characters.find((r) => r.id === id);
+  if (!r || s.characters.length === 1) return;
+  const next = s.characters.find((other) => other !== r);
+  if (
+    !confirm(
+      "删除 " +
+        roleName(r) +
+        " #" +
+        id +
+        "？技能方案将永久删除，穿戴装备会锁定并退回共享背包。" +
+        (player === r
+          ? "将改由 " + roleName(next) + " #" + next.id + " 出战。"
+          : ""),
+    )
+  )
+    return;
+  for (const item of Object.values(r.wear)) {
+    item.lock = true;
+    s.bag.push(item);
   }
+  s.characters = s.characters.filter((other) => other !== r);
+  if (player === r) switchCharacter(next.id);
+  else panel(0);
+}
+function setBranch(index, id = player.id) {
+  if (s.level < 30) return;
+  const r = s.characters.find((r) => r.id === id);
+  const plan = structuredClone(initialPlan(r, index));
+  plan.configured = true;
+  r.trees[index + 1] = plan;
+  r.branch = index;
+  if (r === player) refreshSkills();
   panel(0);
+}
+function roster() {
+  return (
+    row(
+      "<small>共享等级 Lv." + s.level + " · 共享背包</small>",
+      btn("＋ 新增角色", "panel(11)"),
+    ) +
+    s.characters
+      .map((r) => {
+        const current = r === player;
+        return (
+          '<div class="card member ' +
+          (current ? "deployed" : "") +
+          '">' +
+          row(
+            '<div class="identity">' +
+              icons[["role", "mage", "archer"][r.job]] +
+              "<div><b>" +
+              roleName(r) +
+              "</b> <small>#" +
+              r.id +
+              "</small><br>装备 " +
+              fmt(gearScore(r)) +
+              " 分</div></div>",
+            current
+              ? '<b class="online">出战中</b>'
+              : btn("切换出战", "switchCharacter(" + r.id + ")"),
+          ) +
+          (s.level >= 30
+            ? '<div class="branchTabs">' +
+              branches[r.job]
+                .map((name, b) =>
+                  btn(
+                    name,
+                    "setBranch(" + b + "," + r.id + ")",
+                    r.branch !== b,
+                    r.branch === b,
+                  ),
+                )
+                .join("") +
+              "</div>"
+            : "") +
+          '<div class="memberActions">' +
+          btn("装备", "manage(" + r.id + ",10)", true) +
+          btn("技能", "manage(" + r.id + ",2)", true) +
+          btn(
+            "删除",
+            "removeCharacter(" + r.id + ")",
+            true,
+            s.characters.length === 1,
+          ) +
+          "</div></div>"
+        );
+      })
+      .join("") +
+    "<small>装备和技能按角色保存。" +
+    (s.level < 30 ? "Lv.30 开放二转。" : "点击分支名称可切换二转。") +
+    "</small>"
+  );
 }
 let activePart = 0;
 function offhandReason() {
-  if (viewJob === 2) return "长弓占用双手";
-  if (viewJob === 0 && (!loadout()[0] || def(loadout()[0]).kind === "双手"))
+  if (viewed.job === 2) return "长弓占用双手";
+  if (viewed.job === 0 && (!loadout()[0] || def(loadout()[0]).kind === "双手"))
     return "先装备单手剑";
   return "";
 }
@@ -878,13 +1036,13 @@ function removesOffhand(item) {
   return (
     loadout()[9] &&
     def(item).p === 0 &&
-    (def(item).kind === "双手" || (item === loadout()[0] && viewJob === 0))
+    (def(item).kind === "双手" || (item === loadout()[0] && viewed.job === 0))
   );
 }
 function canWear(o) {
   const d = def(o);
   return (
-    (d.job < 0 || d.job === viewJob) &&
+    (d.job < 0 || d.job === viewed.job) &&
     levels[d.z] <= s.level &&
     (d.p !== 9 || !offhandReason())
   );
@@ -900,9 +1058,8 @@ function rating({ job, atk, hp, a, block }) {
   const farming = (a[3] + a[4] + a[8] + a[13] + a[18]) / 4 + a[5];
   return Math.round(10 * (damage + sustain + farming));
 }
-function gearScore(job) {
-  const wear = loadout(job);
-  return rating(statsFor(wear, job)) - rating(statsFor({}, job));
+function gearScore(role) {
+  return rating(statsFor(role.wear, role)) - rating(statsFor({}, role));
 }
 // Use the same loadout on both sides. Strip scroll bonuses only from
 // slots involved in the swap, including a shield displaced by a greatsword.
@@ -914,7 +1071,7 @@ function comparison(item) {
   const p = def(item).p;
   const current = { ...loadout() },
     next = { ...current, [p]: item };
-  const score = (wear) => rating(statsFor(wear, viewJob));
+  const score = (wear) => rating(statsFor(wear, viewed));
   if (removesOffhand(item)) delete next[9];
   const delta = score(next) - score(current);
   if (current[p]) current[p] = unenhanced(current[p]);
@@ -955,7 +1112,7 @@ function picker(p) {
   const equipped = loadout()[p],
     list = candidates(p);
   let html = row(
-    btn("返回角色", "panel(0)", true),
+    btn("返回装备", "panel(10)", true),
     "<b>" + parts[p] + " · 可穿戴 " + list.length + " 件</b>",
   );
   html += equipped
@@ -1036,7 +1193,7 @@ function equip() {
   }
   if (sold > previousSold)
     toast("同名装备已自动分解 " + (sold - previousSold) + " 件");
-  panel(craftScroll !== null ? 4 : 0);
+  panel(craftScroll !== null ? 4 : 10);
 }
 function scrap(all = false) {
   const visible = new Set(displayedBag);
@@ -1067,7 +1224,7 @@ function forge(i) {
 function craft(id) {
   let d = catalog[id],
     cost = 10 + d.z * 5;
-  if (d.set || levels[d.z] > s.level || (d.job >= 0 && d.job !== viewJob))
+  if (d.set || levels[d.z] > s.level || (d.job >= 0 && d.job !== bookJob))
     return;
   if (s.ore < cost) return toast("材料不足");
   s.ore -= cost;
@@ -1086,7 +1243,7 @@ function finishCraft() {
     toast("新装备未进入保留名额，已分解");
 }
 function bookTab(job) {
-  viewJob = job;
+  bookJob = job;
   panel(4);
   $("sheet").scrollTop = 0;
 }
@@ -1193,8 +1350,11 @@ function panel(i) {
     if (i === 4) scroll = craftScroll;
     finishCraft();
   }
-  if (i === 8) viewJob = s.job;
-  if (i === 2 && !same) startDraft(viewJob);
+  if (i === 8 || i === 0) {
+    viewed = player;
+    bookJob = player.job;
+  }
+  if (i === 2 && !same) startDraft();
   page = i;
   if (i === 9) displayedBag = s.bag.slice();
   stat = recalc();
@@ -1204,30 +1364,35 @@ function panel(i) {
     o = selected,
     d = o && def(o),
     w = loadout();
-  if (i === 0) {
-    const shown = statsFor(w, viewJob);
-    t = card(
-      row(
-        "<b>出战中 · " + jobs[s.job] + "</b>",
-        viewJob === s.job
-          ? "<small>查看配装不影响战斗</small>"
-          : btn("切换出战", "choose(viewJob)"),
+  if (i === 0) t = roster();
+  if (i === 11)
+    t =
+      card(
+        "选择职业 · 可重复创建同职业角色<br><small>继承 Lv." +
+          s.level +
+          " 和共享背包，装备与技能从空白开始。</small>",
       ) +
-        '<div class="profession">' +
-        jobs
-          .map((j, k) =>
-            btn(
-              "<span>" + j + "</span><br>装备 " + fmt(gearScore(k)) + " 分",
-              "preview(" + k + ")",
-              k !== viewJob,
-            ),
-          )
-          .join("") +
-        "</div>" +
-        "<b>" +
-        jobs[viewJob] +
-        " Lv." +
-        s.level +
+      jobs
+        .map(
+          (job, j) =>
+            '<button class="card identity createRole" onclick="addCharacter(' +
+            j +
+            ')">' +
+            icons[["role", "mage", "archer"][j]] +
+            "<b>" +
+            job +
+            "</b> <small>" +
+            branches[j].join(" / ") +
+            "</small></button>",
+        )
+        .join("") +
+      btn("返回角色", "panel(0)", true);
+  if (i === 10) {
+    const shown = statsFor(w, viewed);
+    t = card(
+      "<b>装备 " +
+        fmt(gearScore(viewed)) +
+        " 分" +
         "　攻击 " +
         shown.atk +
         "　生命 " +
@@ -1237,23 +1402,9 @@ function panel(i) {
           "板甲 · 单手剑配盾减伤 25%，双手剑主攻",
           "布甲 · 单手杖搭配输出宝珠或治疗圣典",
           "皮甲 · 长弓占用双手",
-        ][viewJob] +
+        ][viewed.job] +
         "</small>",
     );
-    t += btn("职业技能", "panel(2)", true);
-    if (s.level >= 30)
-      t += card(
-        "二转分支<br>" +
-          branches[viewJob]
-            .map((j, k) =>
-              btn(
-                j + " · " + branchSkills[viewJob][k][1],
-                "setBranch(" + k + ")",
-                k !== s.jobBranches[viewJob],
-              ),
-            )
-            .join(""),
-      );
     t +=
       '<div class="gear-grid">' +
       slotOrder
@@ -1319,12 +1470,12 @@ function panel(i) {
         .join("");
   if (i === 4) {
     const visible = catalog.filter(
-      (x) => x.z === bookZone && (x.job < 0 || x.job === viewJob),
+      (x) => x.z === bookZone && (x.job < 0 || x.job === bookJob),
     );
     t =
       '<div class="profession">' +
       jobs
-        .map((job, k) => btn(job, "bookTab(" + k + ")", k !== viewJob))
+        .map((job, k) => btn(job, "bookTab(" + k + ")", k !== bookJob))
         .join("") +
       "</div>" +
       row(
@@ -1359,7 +1510,7 @@ function panel(i) {
                     "制作 " + (10 + 5 * x.z),
                     "craft(" + x.id + ")",
                     true,
-                    s.level < levels[x.z] || (viewJob !== x.job && x.job >= 0),
+                    s.level < levels[x.z] || (bookJob !== x.job && x.job >= 0),
                   ),
             ),
           ),
@@ -1372,7 +1523,7 @@ function panel(i) {
         "<b>本机存档 · Lv." +
           s.level +
           " " +
-          jobs[s.job] +
+          jobs[player.job] +
           "</b><br>" +
           btn("导出存档", "exportSave()") +
           btn("导入存档", "document.getElementById('saveFile').click()", true) +
@@ -1447,7 +1598,7 @@ function panel(i) {
           ? "<small>离开详情后按同名保留规则整理，想保留可先锁定。</small><br>"
           : "") +
         (removesOffhand(o) ? "<b>将同时卸下盾牌</b><br>" : "") +
-        (d.p === 9 && d.job === viewJob && offhandReason()
+        (d.p === 9 && d.job === viewed.job && offhandReason()
           ? offhandReason() + "<br>"
           : "") +
         btn(e ? "卸下" : "装备", "equip()", false, !canWear(o)) +
@@ -1463,7 +1614,7 @@ function panel(i) {
           ? btn("返回制作", "panel(4)", true)
           : pickerScroll !== null
             ? btn("返回对比", "panel(9)", true)
-            : btn("返回", "panel(" + (e ? 0 : 1) + ")", true));
+            : btn("返回", "panel(" + (e ? 10 : 1) + ")", true));
     else
       t +=
         rates
@@ -1493,10 +1644,15 @@ function panel(i) {
         btn("返回", "panel(6)", true);
   }
   if (i === 8) t = card(report) + btn("收下", "closePanel()");
+  if (i === 10 || i === 2) t += btn("返回角色", "panel(0)", true);
   $("sheet").innerHTML =
     '<h3 class="row">' +
     titles[i] +
-    ([1, 4, 6, 7, 9].includes(i) ? " · " + jobs[viewJob] : "") +
+    (i === 4
+      ? " · " + jobs[bookJob]
+      : [2, 6, 7, 9, 10].includes(i)
+        ? " · #" + viewed.id + (player !== viewed ? " 备用" : "")
+        : "") +
     '<button onclick="closePanel()">✕</button></h3>' +
     t;
   $("shade").hidden = false;
@@ -1586,10 +1742,10 @@ function draw(t) {
   hero(
     0,
     0,
-    s.job,
+    player.job,
     moving ? Math.round(Math.sin(t / 55)) : 0,
     hat(),
-    s.wear[9] && def(s.wear[9]).kind,
+    player.wear[9] && def(player.wear[9]).kind,
   );
   c.restore();
   for (let j = 0; j < 4; j++)
@@ -1600,8 +1756,8 @@ function draw(t) {
   for (let f of fx) {
     let p = (t - f.t) / 820;
     if (p < 0.28 && f.power === 1) {
-      let color = ["#fff5a0", "#eb9aff", "#aeff6d"][s.job];
-      if (s.job === 0) {
+      let color = ["#fff5a0", "#eb9aff", "#aeff6d"][player.job];
+      if (player.job === 0) {
         for (let k = 0; k < 15; k++) r(f.x - 15 + k, f.y + 20 - k, 3, 2, color);
       } else line(hx, hy - 15, f.x, f.y + 14, 2, color);
     }
@@ -1689,10 +1845,10 @@ window.addEventListener("pagehide", () => {
 setInterval(() => {
   if (!document.hidden && Date.now() - last >= 990) {
     last = Date.now();
-    if ([-1, 0, 1, 2, 4, 6, 7, 9].includes(page)) {
+    if ([-1, 0, 1, 2, 4, 6, 7, 9, 10, 11].includes(page)) {
       const previousLevel = s.level;
       tick();
-      if ([0, 2].includes(page) && previousLevel !== s.level) panel(page);
+      if ([0, 2, 10].includes(page) && previousLevel !== s.level) panel(page);
       else {
         hud();
         save();

@@ -36,7 +36,7 @@ const distance = (a, b) =>
   Math.hypot(a.x - b.x, heightOf[a.lane] - heightOf[b.lane]);
 function refreshSkills() {
   const now = Date.now();
-  actions = [0, 1].map((i) => activeSpec(s.job, s.branch, i));
+  actions = [0, 1].map((i) => activeSpec(player.job, player.branch, i));
   actions.forEach((a, i) => {
     const duration = a.cd * 1000;
     if (duration !== durations[i]) {
@@ -111,7 +111,7 @@ function aim() {
     Number(m.big) * 100 +
     Number(m.elite) * 20 +
     Number(m.lane === mob?.lane) * 4 +
-    Number(s.job === 2 && m.mark > round) * 10;
+    Number(player.job === 2 && m.mark > round) * 10;
   mob = enemies.reduce(
     (best, m) => (priority(m) > priority(best) ? m : best),
     enemies[0],
@@ -123,12 +123,12 @@ function aim() {
   ][mob.lane];
   let dir = mob.x < (lo + hi) / 2 ? -1 : 1;
   let x =
-    s.job === 2
+    player.job === 2
       ? dir > 0
         ? lo
         : hi
-      : clamp(mob.x - dir * (s.job === 1 ? 44 : 25), lo, hi);
-  if (s.job === 2) {
+      : clamp(mob.x - dir * (player.job === 1 ? 44 : 25), lo, hi);
+  if (player.job === 2) {
     const reach = Math.min(
       actions[0].range,
       actions[1].shape === "直线" ? actions[1].range : 200,
@@ -214,10 +214,11 @@ function damage(m, percent, mult = 1) {
   const { a, atk } = stat,
     p = currentBuild().points;
   const crit = pick(100) < 8 + a[2];
-  if (s.job === 0 && m.mark > round) mult *= 1.2;
-  if (s.job === 2 && Math.abs(m.x - stance.x) >= 80) mult *= 1 + p[4] * 0.02;
+  if (player.job === 0 && m.mark > round) mult *= 1.2;
+  if (player.job === 2 && Math.abs(m.x - stance.x) >= 80)
+    mult *= 1 + p[4] * 0.02;
   const hit = Math.ceil(
-    (((atk + a[15] + (s.job === 1 && s.level >= 10 ? 5 : 0)) *
+    (((atk + a[15] + (player.job === 1 && s.level >= 10 ? 5 : 0)) *
       (0.9 + Math.random() * 0.2) *
       percent) /
       100) *
@@ -247,8 +248,8 @@ function settle() {
 }
 function strike(action, now) {
   const p = currentBuild().points,
-    j = s.job,
-    b = s.branch,
+    j = player.job,
+    b = player.branch,
     c = combat;
   const list = action ? targets(action) : [mob];
   if (!list.length || !mob) return false;
@@ -312,7 +313,7 @@ function strike(action, now) {
     if (id === 4) c.guard = round + 4;
     if ((id === 1 && n >= 10) || id === 5) {
       c.shield = Math.ceil(list.length * stat.hp * (id === 5 ? 0.03 : 0.02));
-      c.until = round + 3 + Number(id === 5 && !!s.wear[9]);
+      c.until = round + 3 + Number(id === 5 && !!player.wear[9]);
       if (id === 5) s.hp += Math.floor((stat.hp * p[11]) / 100);
     }
     if (id === 3) {
@@ -326,7 +327,10 @@ function strike(action, now) {
       if (p[10])
         s.hp += Math.floor(
           (stat.hp *
-            (p[10] + (s.wear[9] && def(s.wear[9]).kind === "治疗" ? 3 : 0))) /
+            (p[10] +
+              (player.wear[9] && def(player.wear[9]).kind === "治疗"
+                ? 3
+                : 0))) /
             100,
         );
       if (p[11]) c.pulse = { list, power: p[11] * 10 };
@@ -361,13 +365,13 @@ function tick(now = Date.now()) {
     c.pulse = null;
     settle();
   }
-  if (s.job === 2 && s.branch === 1 && p[10] && round % 2 === 0)
+  if (player.job === 2 && player.branch === 1 && p[10] && round % 2 === 0)
     damage(
       enemies.find((m) => m.lane !== stance.lane) || mob,
       (40 + p[10] * 5) * (1 + p[8] * 0.03),
     );
   if (c.until <= round) c.shield = 0;
-  if (c.shield && s.job === 0 && s.branch === 1 && p[10]) {
+  if (c.shield && player.job === 0 && player.branch === 1 && p[10]) {
     for (const t of enemies
       .filter((m) => distance(m, stance) <= 34)
       .slice(0, 3))
@@ -375,7 +379,7 @@ function tick(now = Date.now()) {
   }
   settle();
   strike(null, now);
-  c.speed += s.job === 1 ? 0 : p[5] * 3;
+  c.speed += player.job === 1 ? 0 : p[5] * 3;
   if (c.speed >= 100) {
     c.speed -= 100;
     strike(null, now);
@@ -429,7 +433,7 @@ function showCast(action, list) {
   castEffects.push({
     start,
     action,
-    job: s.job,
+    job: player.job,
     from: { ...stance },
     hits: list.map(({ x, lane }) => ({ x, lane })),
   });

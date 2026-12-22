@@ -374,9 +374,19 @@ function icon(id) {
     oval(10, 10, 7, 7, "#b3c9db");
     oval(10, 10, 3, 3, "#28374d");
   }
-  if (id === "role") {
-    c.translate(10, 15);
-    hero(0, 0);
+  if (id === "armor") {
+    q(4, 4, 12, 14, "#548bc5");
+    q(2, 3, 5, 6, "#8edbff");
+    q(13, 3, 5, 6, "#8edbff");
+    r(7, 3, 6, 3, ink);
+    r(5, 10, 10, 2, "#b5efff");
+    r(5, 15, 10, 2, "#3a527a");
+    q(9, 9, 2, 4, gold);
+  }
+  if (["role", "mage", "archer"].includes(id)) {
+    el.width = el.height = 36;
+    c.translate(18, 29);
+    hero(0, 0, ["role", "mage", "archer"].indexOf(id));
   }
   if (id === "bag") {
     q(7, 2, 6, 6, gold);
