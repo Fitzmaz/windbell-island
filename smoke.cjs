@@ -15,7 +15,7 @@ async function run() {
     await p.goto(pathToFileURL(__dirname + "/index.html").href);
     await p.evaluate(() => {
       for (let i = 0; i < 25; i++) tick();
-      s.bag.push(make(catalog[0], 2));
+      s.bag = [make(catalog[0], 2)];
     });
     for (const text of [
       "背包",
@@ -81,6 +81,8 @@ async function run() {
         item(0, 22),
         ...Array.from({ length: 97 }, () => item(7, 4)),
       ];
+      s.scroll = [5, 3, 2, 1, 3, 2, 1, 0, 2, 1, 0, 0];
+      s.zone = 0;
       s.job = 0;
       s.branch = 1;
       delete s.jobBranches;
@@ -89,6 +91,10 @@ async function run() {
       save();
     });
     await p.reload();
+    assert.deepEqual(
+      await p.evaluate(() => s.scroll),
+      [5, 5, 1, 3, 3, 0, 2, 1, 0],
+    );
     const click = async (text) =>
       p.getByText(text, { exact: true }).first().click();
     await click("角色");
@@ -101,7 +107,7 @@ async function run() {
         s.bag.length,
         Object.keys(s.wear),
       ]),
-      [1, 0, 100, []],
+      [0, 1, 100, ["0", "1"]],
     );
     await click("战士");
     assert.deepEqual(
@@ -118,6 +124,33 @@ async function run() {
     await click("法师");
     await p.locator(".gear-grid button").nth(0).click();
     await click("穿戴");
+    assert.deepEqual(
+      await p.evaluate(() => [s.job, s.wear[0].base, s.jobGear[1][0].base]),
+      [0, 22, 55],
+    );
+    if (process.env.VIEW_PREVIEW)
+      await p.screenshot({ path: process.env.VIEW_PREVIEW });
+    await p.locator('[data-part="0"]').click();
+    await click("详情");
+    await click("强化");
+    const forgeText = await p.locator("#sheet").innerText();
+    assert.deepEqual(forgeText.match(/\d+%/g), ["100%", "70%", "15%"]);
+    assert.match(forgeText, /Lv\.1 /);
+    const kills = await p.evaluate(() => s.kills);
+    await p.waitForFunction((n) => s.kills > n, kills);
+    await click("使用");
+    assert.deepEqual(
+      await p.evaluate(() => [
+        s.job,
+        s.branch,
+        s.wear[0].plus,
+        s.jobGear[1][0].plus,
+      ]),
+      [0, 1, 0, 1],
+    );
+    await click("返回");
+    await click("返回");
+    await click("切换出战");
     await p.reload();
     assert.deepEqual(
       await p.evaluate(() => [
@@ -233,7 +266,7 @@ async function run() {
     );
     assert.deepEqual(errors, []);
     console.log(
-      "通过：装备、强化、技能、首领、离线收益、存档、等级上限、职业配装、武器互斥和整套评分",
+      "通过：装备、强化、技能、首领、离线收益、存档、等级上限、职业配装、武器互斥、整套评分、后台强化和卷轴迁移",
     );
   } finally {
     await browser.close();

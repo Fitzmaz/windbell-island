@@ -62,7 +62,7 @@ let s = data || {
   bag: [],
   wear: {},
   seen: [],
-  scroll: [5, 3, 2, 1, 3, 2, 1, 0, 2, 1, 0, 0],
+  scroll: [5, 5, 1, 3, 3, 0, 2, 1, 0],
   ore: 0,
   kills: 0,
   won: [],
@@ -73,6 +73,16 @@ let s = data || {
   hat: true,
   time: Date.now(),
 };
+// Merge retired 40% rolls into 70% rolls within the same equipment category.
+if (s.scroll.length === 12) {
+  s.scroll = [0, 4, 8].flatMap((i) => [
+    s.scroll[i],
+    s.scroll[i + 1] + s.scroll[i + 2],
+    s.scroll[i + 3],
+  ]);
+}
+const rates = [100, 70, 15],
+  gains = [1, 2, 6];
 // Older saves only have the active job and its branch.
 s.jobGear ??= jobs.map(() => ({}));
 s.jobBranches ??= jobs.map((_, i) => (i === s.job ? s.branch : -1));
@@ -183,6 +193,9 @@ const def = (o) => catalog[o.id],
     '<span style="color:' +
     colors[o.q] +
     '">' +
+    "Lv." +
+    levels[def(o).z] +
+    " " +
     def(o).name +
     (o.plus ? " +" + o.plus : "") +
     "</span>";
@@ -292,7 +305,13 @@ function collect(o) {
   if (s.bag.length >= 100) {
     let worst = s.bag.reduce(
       (best, x) =>
-        !x.lock && !def(x).set && !x.used && (!best || x.q < best.q) ? x : best,
+        !([6, 7].includes(page) && x === selected) &&
+        !x.lock &&
+        !def(x).set &&
+        !x.used &&
+        (!best || x.q < best.q)
+          ? x
+          : best,
       null,
     );
     if (!worst || (!def(o).set && worst.q >= o.q)) {
@@ -395,7 +414,7 @@ function reward() {
     toast("首领已击败！获得专属装备");
   } else if (s.kills === 1 || pick(100) < 15 + a[5]) drop();
   if (boss || pick(100) < 9) {
-    let i = pick(12);
+    let i = pick(s.scroll.length);
     s.scroll[i]++;
     log("获得　" + scrollName(i) + " ×1");
   }
@@ -598,11 +617,11 @@ const btn = (txt, fn, blue = false, disabled = false) =>
   row = (a, b) =>
     '<div class="row"><div class="grow">' + a + "</div>" + b + "</div>";
 const scrollName = (i) =>
-  ["武器", "防具", "饰品"][Math.floor(i / 4)] +
-  ["基础", "标准", "高级", "奇迹"][i % 4] +
+  ["武器", "防具", "饰品"][Math.floor(i / 3)] +
+  ["基础", "标准", "奇迹"][i % 3] +
   "卷轴";
 const limit = (p) => [7, 5, 7, 7, 5, 5, 5, 3, 3, 5][p],
-  group = (p) => (p === 0 ? 0 : p === 7 || p === 8 ? 8 : 4);
+  group = (p) => (p === 0 ? 0 : p === 7 || p === 8 ? 6 : 3);
 const desc = (o) =>
   nameOf(o) +
   "　<small>" +
@@ -618,7 +637,30 @@ const desc = (o) =>
   ([0, 10, 11, 12, 15, 16, 19].includes(o.a) ? "" : "%") +
   (o.lock ? "　已锁定" : "") +
   "</small>";
+let viewJob = s.job,
+  displayedBag = [];
+function loadout(job = viewJob) {
+  return job === s.job ? s.wear : s.jobGear[job];
+}
+function preview(job) {
+  viewJob = job;
+  panel(0);
+}
+// Loot may replace a bag entry while a menu is open. Resolve the actual displayed item.
+function bagAction(index, wearNow) {
+  const item = displayedBag[index];
+  if (!s.bag.includes(item)) {
+    panel(page);
+    return toast("这件装备已被自动处理，列表已更新");
+  }
+  selected = item;
+  if (wearNow) equip();
+  else panel(6);
+}
 function closePanel() {
+  viewJob = s.job;
+  selected = null;
+  displayedBag = [];
   page = -1;
   $("shade").hidden = true;
   save();
@@ -628,6 +670,7 @@ $("shade").onclick = (e) => {
   if (e.target === $("shade")) closePanel();
 };
 function choose(job) {
+  viewJob = job;
   if (job === s.job) return;
   s.jobGear[s.job] = s.wear;
   s.wear = s.jobGear[job];
@@ -638,27 +681,28 @@ function choose(job) {
 }
 function setBranch(index) {
   if (s.level < 30) return;
-  s.jobBranches[s.job] = s.branch = index;
+  s.jobBranches[viewJob] = index;
+  if (viewJob === s.job) s.branch = index;
   panel(0);
 }
 let activePart = 0;
 function offhandReason() {
-  if (s.job === 2) return "长弓占用双手";
-  if (s.job === 0 && (!s.wear[0] || def(s.wear[0]).kind === "双手"))
+  if (viewJob === 2) return "长弓占用双手";
+  if (viewJob === 0 && (!loadout()[0] || def(loadout()[0]).kind === "双手"))
     return "先装备单手剑";
   return "";
 }
 function removesOffhand(item) {
   return (
-    s.wear[9] &&
+    loadout()[9] &&
     def(item).p === 0 &&
-    (def(item).kind === "双手" || (item === s.wear[0] && s.job === 0))
+    (def(item).kind === "双手" || (item === loadout()[0] && viewJob === 0))
   );
 }
 function canWear(o) {
   const d = def(o);
   return (
-    (d.job < 0 || d.job === s.job) &&
+    (d.job < 0 || d.job === viewJob) &&
     levels[d.z] <= s.level &&
     (d.p !== 9 || !offhandReason())
   );
@@ -675,23 +719,23 @@ function rating({ job, atk, hp, a, block }) {
   return Math.round(10 * (damage + sustain + farming));
 }
 function gearScore(job) {
-  const wear = job === s.job ? s.wear : s.jobGear[job];
+  const wear = loadout(job);
   return rating(statsFor(wear, job)) - rating(statsFor({}, job));
 }
 function candidates(p) {
-  const current = rating(stat);
+  const current = rating(statsFor(loadout(), viewJob));
   return s.bag
     .flatMap((item, index) => {
       if (def(item).p !== p || !canWear(item)) return [];
-      const wear = { ...s.wear, [p]: item };
+      const wear = { ...loadout(), [p]: item };
       if (removesOffhand(item)) delete wear[9];
-      const next = statsFor(wear);
+      const next = statsFor(wear, viewJob);
       return [{ item, index, delta: rating(next) - current }];
     })
     .sort((a, b) => b.delta - a.delta || b.item.q - a.item.q);
 }
 function picker(p) {
-  const equipped = s.wear[p],
+  const equipped = loadout()[p],
     list = candidates(p);
   let html = row(
     btn("返回角色", "panel(0)", true),
@@ -701,7 +745,7 @@ function picker(p) {
     ? card(
         row(
           "当前 · " + desc(equipped),
-          btn("详情", "selected=s.wear[" + p + "];panel(6)", true),
+          btn("详情", "selected=loadout()[" + p + "];panel(6)", true),
         ),
       )
     : card("当前未装备");
@@ -738,7 +782,7 @@ function picker(p) {
               (removesOffhand(item) ? "<br><b>将卸下盾牌</b>" : ""),
             btn(
               equipped ? "换上" : "穿戴",
-              "selected=s.bag[" + index + "];equip()",
+              "bagAction(" + index + ",true)",
               rank !== 0 || delta <= 0,
             ),
           ),
@@ -750,25 +794,25 @@ function picker(p) {
 function equip() {
   if (!canWear(selected)) return toast("当前无法穿戴");
   let p = def(selected).p,
-    old = s.wear[p];
+    old = loadout()[p];
   const detach = removesOffhand(selected);
   const extra = (old === selected ? 1 : old ? 0 : -1) + (detach ? 1 : 0);
   if (extra > 0 && s.bag.length + extra > 100)
     return toast("请先腾出 " + extra + " 个背包格");
   if (old === selected) {
     if (s.bag.length >= 100) return toast("背包已满");
-    delete s.wear[p];
+    delete loadout()[p];
     s.bag.unshift(old);
   } else {
     let i = s.bag.indexOf(selected);
     if (i < 0) return toast("装备已自动出售");
     s.bag.splice(i, 1);
     if (old) s.bag.unshift(old);
-    s.wear[p] = selected;
+    loadout()[p] = selected;
   }
   if (detach) {
-    s.bag.unshift(s.wear[9]);
-    delete s.wear[9];
+    s.bag.unshift(loadout()[9]);
+    delete loadout()[9];
   }
   panel(0);
 }
@@ -783,12 +827,12 @@ function scrap(all = false) {
 }
 function forge(i) {
   let o = selected,
-    k = i % 4;
+    k = i % 3;
   if (!s.scroll[i] || o.used >= limit(def(o).p)) return;
   s.scroll[i]--;
   o.used++;
-  if (pick(100) < [100, 70, 40, 15][k]) {
-    o.bonus += [1, 2, 4, 6][k];
+  if (pick(100) < rates[k]) {
+    o.bonus += gains[k];
     o.plus++;
     toast("强化成功！");
   } else toast("强化失败，消耗一次机会");
@@ -797,7 +841,8 @@ function forge(i) {
 function craft(id) {
   let d = catalog[id],
     cost = 10 + d.z * 5;
-  if (d.set || levels[d.z] > s.level || (d.job >= 0 && d.job !== s.job)) return;
+  if (d.set || levels[d.z] > s.level || (d.job >= 0 && d.job !== viewJob))
+    return;
   if (s.ore < cost || s.bag.length >= 100) return toast("材料不足或背包已满");
   s.ore -= cost;
   s.bag.unshift(make(d, 2 + pick(3)));
@@ -809,55 +854,61 @@ let bookZone = 0,
 function panel(i) {
   let same = i === page,
     scroll = same ? $("sheet").scrollTop : 0;
+  if (i === 8) viewJob = s.job;
   page = i;
+  if (i === 1 || i === 9) displayedBag = s.bag.slice();
   stat = recalc();
   hud();
   save();
   let t = "",
     o = selected,
     d = o && def(o),
-    w = s.wear;
+    w = loadout();
   if (i === 0) {
+    const shown = statsFor(w, viewJob);
     t = card(
-      "<b>Lv." +
-        s.level +
-        "　攻击 " +
-        stat.atk +
-        "　生命 " +
-        stat.hp +
-        "</b><br>经验 " +
-        s.exp +
-        " / " +
-        need() +
-        "　击败 " +
-        fmt(s.kills) +
-        " 只<br><small>三系独立配装 · 评分已扣除裸装基础值</small><br>" +
+      row(
+        "<b>出战中 · " + jobs[s.job] + "</b>",
+        viewJob === s.job
+          ? "<small>查看配装不影响战斗</small>"
+          : btn("切换出战", "choose(viewJob)"),
+      ) +
         '<div class="profession">' +
         jobs
           .map((j, k) =>
             btn(
               "<span>" + j + "</span><br>装备 " + fmt(gearScore(k)) + " 分",
-              "choose(" + k + ")",
-              k !== s.job,
+              "preview(" + k + ")",
+              k !== viewJob,
             ),
           )
           .join("") +
         "</div>" +
+        "<b>" +
+        jobs[viewJob] +
+        " Lv." +
+        s.level +
+        "　攻击 " +
+        shown.atk +
+        "　生命 " +
+        shown.hp +
+        "</b><br><small>" +
         [
-          "战士 · 板甲 · 单手剑配盾减伤 25%，双手剑主攻",
-          "法师 · 布甲 · 单手杖搭配输出宝珠或治疗圣典",
-          "弓手 · 皮甲 · 长弓占用双手",
-        ][s.job],
+          "板甲 · 单手剑配盾减伤 25%，双手剑主攻",
+          "布甲 · 单手杖搭配输出宝珠或治疗圣典",
+          "皮甲 · 长弓占用双手",
+        ][viewJob] +
+        "</small>",
     );
     if (s.level >= 30)
       t += card(
         "二转分支<br>" +
-          branches[s.job]
+          branches[viewJob]
             .map((j, k) =>
               btn(
                 j + (k ? " · 吸血 +6% 生命 +160" : " · 攻击 +25%"),
                 "setBranch(" + k + ")",
-                k !== s.branch,
+                k !== s.jobBranches[viewJob],
               ),
             )
             .join(""),
@@ -904,12 +955,7 @@ function panel(i) {
       "<small>分解返还金币与碎片，锁定、强化和首领装备不参与批量分解。</small>" +
       (s.bag
         .map((x, k) =>
-          card(
-            row(
-              desc(x),
-              btn("查看", "selected=s.bag[" + k + "];panel(6)", true),
-            ),
-          ),
+          card(row(desc(x), btn("查看", "bagAction(" + k + ",false)", true))),
         )
         .reverse()
         .join("") || card("暂无装备，击败芽团即可获得。"));
@@ -994,6 +1040,9 @@ function panel(i) {
           card(
             row(
               (s.seen.includes(x.id) ? "✓ " : "◇ ") +
+                "Lv." +
+                levels[x.z] +
+                " " +
                 x.name +
                 "<br><small>" +
                 gearType(x) +
@@ -1006,7 +1055,7 @@ function panel(i) {
                     "制作 " + (10 + 5 * x.z),
                     "craft(" + x.id + ")",
                     true,
-                    s.level < levels[x.z] || (s.job !== x.job && x.job >= 0),
+                    s.level < levels[x.z] || (viewJob !== x.job && x.job >= 0),
                   ),
             ),
           ),
@@ -1037,10 +1086,6 @@ function panel(i) {
       e = w[p] === o;
     t = card(
       quality[o.q] +
-        " · Lv." +
-        levels[d.z] +
-        "　" +
-        gearType(d) +
         "<br>" +
         desc(o) +
         "<br>来源　" +
@@ -1060,7 +1105,7 @@ function panel(i) {
       t +=
         (!e && w[p] ? card("已装备　" + desc(w[p])) : "") +
         (removesOffhand(o) ? "<b>将同时卸下盾牌</b><br>" : "") +
-        (d.p === 9 && d.job === s.job && offhandReason()
+        (d.p === 9 && d.job === viewJob && offhandReason()
           ? offhandReason() + "<br>"
           : "") +
         btn(e ? "卸下" : "装备", "equip()", false, !canWear(o)) +
@@ -1075,8 +1120,8 @@ function panel(i) {
         btn("返回", "panel(" + (e ? 0 : 1) + ")", true);
     else
       t +=
-        [0, 1, 2, 3]
-          .map((k) => {
+        rates
+          .map((_, k) => {
             let j = k + group(p);
             return card(
               row(
@@ -1084,9 +1129,9 @@ function panel(i) {
                   " ×" +
                   s.scroll[j] +
                   "<br><small>成功率 " +
-                  [100, 70, 40, 15][k] +
+                  rates[k] +
                   "% · 基础值 +" +
-                  [1, 2, 4, 6][k] +
+                  gains[k] +
                   "</small>",
                 btn(
                   "使用",
@@ -1105,6 +1150,7 @@ function panel(i) {
   $("sheet").innerHTML =
     '<h3 class="row">' +
     titles[i] +
+    ([1, 4, 6, 7, 9].includes(i) ? " · " + jobs[viewJob] : "") +
     '<button onclick="closePanel()">✕</button></h3>' +
     t;
   $("shade").hidden = false;
@@ -1286,10 +1332,14 @@ window.addEventListener("pagehide", () => {
 setInterval(() => {
   if (!document.hidden && Date.now() - last >= 990) {
     last = Date.now();
-    if (page === -1) {
+    if ([-1, 0, 1, 4, 6, 7, 9].includes(page)) {
+      const previousLevel = s.level;
       tick();
-      hud();
-      save();
+      if (page === 0 && previousLevel !== s.level) panel(0);
+      else {
+        hud();
+        save();
+      }
     }
   }
 }, 100);
