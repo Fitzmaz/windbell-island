@@ -166,14 +166,18 @@ function migrateGear() {
   s.gearVersion = 2;
 }
 function migrateCharacters(v) {
-  migrateTrees(v);
-  v.characters = jobs.map((_, job) => ({
-    id: job + 1,
-    job,
-    branch: job === v.job ? v.branch : (v.jobBranches?.[job] ?? -1),
-    wear: job === v.job ? v.wear : (v.jobGear?.[job] ?? {}),
-    trees: v.trees[job],
-  }));
+  delete v.skills;
+  delete v.sp;
+  v.characters = jobs.map((_, job) => {
+    const branch = job === v.job ? v.branch : (v.jobBranches?.[job] ?? -1);
+    return {
+      id: job + 1,
+      job,
+      branch,
+      wear: job === v.job ? v.wear : (v.jobGear?.[job] ?? {}),
+      build: v.trees?.[job][branch + 1] ?? emptyBuild(),
+    };
+  });
   v.activeId = v.job + 1;
   v.nextId = jobs.length + 1;
   for (const k of ["job", "branch", "wear", "jobGear", "jobBranches", "trees"])
@@ -183,6 +187,7 @@ if (!s.characters) {
   migrateGear();
   migrateCharacters(s);
 }
+migrateBuilds(s);
 const activeCharacter = (state) =>
   state.characters.find((r) => r.id === state.activeId);
 let player = activeCharacter(s),
@@ -329,7 +334,7 @@ function save() {
 function exportSave() {
   const time = Date.now();
   const file = new Blob(
-    [JSON.stringify({ format: "windbell-v3", state: { ...s, time } })],
+    [JSON.stringify({ format: "windbell-v4", state: { ...s, time } })],
     { type: "application/json" },
   );
   const url = URL.createObjectURL(file);
@@ -384,7 +389,7 @@ function readSave(text) {
     );
   }
   function validCharacters() {
-    if (format === "windbell-v3") {
+    if (format === "windbell-v3" || format === "windbell-v4") {
       return (
         int(v.nextId, 2, Number.MAX_SAFE_INTEGER - 1) &&
         list(
@@ -396,7 +401,9 @@ function readSave(text) {
             int(r.job, 0, 2) &&
             int(r.branch, -1, v.level >= 30 ? 1 : -1) &&
             outfit(r.wear, r.job) &&
-            validPlans(r.trees, v.level),
+            (format === "windbell-v3"
+              ? validPlans(r.trees, v.level)
+              : r.trees === undefined && legal(r.build, v.level, r.branch)),
         ) &&
         new Set(v.characters.map((r) => r.id)).size === v.characters.length &&
         activeCharacter(v)
@@ -437,7 +444,8 @@ function readSave(text) {
     !validCharacters()
   )
     throw new Error("invalid save");
-  if (format !== "windbell-v3") migrateCharacters(v);
+  if (format === "windbell-v3") migrateBuilds(v);
+  else if (format !== "windbell-v4") migrateCharacters(v);
   return v;
 }
 function ask(title, message, accept) {
@@ -514,7 +522,7 @@ function itemScore(item) {
   const roles = s.characters.filter((r) => d.job < 0 || r.job === d.job);
   return roles.length
     ? Math.max(...roles.map(score))
-    : score({ job: d.job, branch: -1, trees: [emptyBuild()] });
+    : score({ job: d.job, branch: -1, build: emptyBuild() });
 }
 function storeGear(item) {
   s.bag.push(item);
@@ -938,7 +946,7 @@ function addCharacter(job) {
     job,
     branch: -1,
     wear: {},
-    trees: Array.from({ length: 3 }, emptyBuild),
+    build: emptyBuild(),
   });
   panel(0);
   $("sheet").scrollTop = $("sheet").scrollHeight;
@@ -963,7 +971,7 @@ async function removeCharacter(id) {
         roleName(r) +
         " #" +
         id +
-        "？技能方案将永久删除，穿戴装备会锁定并退回共享背包。" +
+        "？技能加点将永久删除，穿戴装备会锁定并退回共享背包。" +
         (player === r
           ? "将改由 " + roleName(next) + " #" + next.id + " 出战。"
           : ""),
@@ -1662,8 +1670,7 @@ function panel(i) {
   $("shade").hidden = false;
   $("sheet").scrollTop = scroll;
 }
-let hx = 111,
-  hy = 0,
+let frameTime,
   last = Date.now(),
   hiddenAt = 0;
 function impact(hit, crit, power, mob) {
@@ -1688,6 +1695,9 @@ function label(t, x, y, color, size = 7) {
   c.fillText(t, x, y);
 }
 function draw(t) {
+  const dt = clamp((t - (frameTime ?? t)) / 1000, 0, 0.05);
+  frameTime = t;
+  if (battleRunning()) advanceMotion(dt);
   paintCooldowns(Date.now());
   c = ctx;
   c.imageSmoothingEnabled = false;
@@ -1734,12 +1744,23 @@ function draw(t) {
     if (big || target.elite) label(big ? "BOSS" : "精英", x, h - 3, gold);
     else if (target.mark > round) label("◆", x, h - 2, gold);
   }
-  const { dir, x: tx, lane } = stance,
-    ty = ledges[lane][2] - 3;
-  let moving = Math.abs(hx - tx) + Math.abs(hy - ty) > 2;
-  hx += (tx - hx) * 0.115;
-  hy += (ty - hy) * 0.115;
-  let y = hy - (moving ? Math.min(12, Math.abs(tx - hx) * 0.23) : 0);
+  const hx = stance.x,
+    hy = ground - 3 - heroHeight();
+  const dir = walking
+    ? Math.sign(destination.x - hx) || stance.dir
+    : stance.dir;
+  const step = jump ? 1 : walking ? Math.round(Math.sin(stride / 3)) : 0;
+  const y = hy - (walking && step ? 1 : 0);
+  if (dash)
+    for (let i = 0; i < 3; i++)
+      line(
+        hx - dir * (16 + i * 4),
+        hy - 8 - i * 6,
+        hx,
+        hy - 8 - i * 6,
+        2,
+        "#fff4ad",
+      );
   c.save();
   c.translate(Math.round(hx), Math.round(y));
   c.scale(dir * 1.35, 1.35);
@@ -1747,7 +1768,7 @@ function draw(t) {
     0,
     0,
     player.job,
-    moving ? Math.round(Math.sin(t / 55)) : 0,
+    step,
     hat(),
     player.wear[9] && def(player.wear[9]).kind,
   );
@@ -1755,6 +1776,7 @@ function draw(t) {
   for (let j = 0; j < 4; j++)
     r(hx - 4 + j, y - 36 + j, 8 - j * 2, 1, "#ffde55");
   drawCast(t);
+  drawFox(t, dt);
   if (combat.shield) label("盾 " + combat.shield, hx, y - 41, "#86faff");
   fx = fx.filter((f) => t - f.t < 820).slice(-8);
   for (let f of fx) {
@@ -1825,7 +1847,7 @@ function resume(seconds) {
   panel(8);
 }
 scenery();
-hy = ground - 3;
+
 spawn();
 log("抵达　风铃草坡");
 log((s.auto ? "全自动" : "半自动") + " · 击败芽团收集装备");
@@ -1847,10 +1869,13 @@ document.addEventListener("visibilitychange", () => {
 window.addEventListener("pagehide", () => {
   if (!hiddenAt) save();
 });
+function battleRunning() {
+  return [-1, 0, 1, 2, 4, 6, 7, 9, 10, 11].includes(page);
+}
 setInterval(() => {
   if (!document.hidden && Date.now() - last >= 990) {
     last = Date.now();
-    if ([-1, 0, 1, 2, 4, 6, 7, 9, 10, 11].includes(page)) {
+    if (battleRunning()) {
       const previousLevel = s.level;
       tick();
       if ([0, 2, 10].includes(page) && previousLevel !== s.level) panel(page);

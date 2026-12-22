@@ -1,4 +1,4 @@
-// 职业顺序与 jobs 一致。每个分支保存完整方案，二转可向下补点。
+// 职业顺序与 jobs 一致。每个角色只保存当前加点，二转可向下补点。
 const skillNames = [
   ["破甲斩", "回旋刃", "武器精通", "强健体魄", "迎击", "战斗意志"],
   ["星火印", "霜星扩散", "法杖精通", "星光护体", "星印共鸣", "奥术专注"],
@@ -54,8 +54,6 @@ function remaining(build, level) {
 }
 function legal(build, level, branch) {
   if (
-    (build?.configured !== undefined &&
-      typeof build.configured !== "boolean") ||
     !Array.isArray(build?.points) ||
     build.points.length !== 12 ||
     !Array.isArray(build.original) ||
@@ -82,25 +80,16 @@ function validPlans(row, level) {
     row.every((b, t) => legal(b, level, t - 1))
   );
 }
-function migrateTrees(v) {
-  if (!v.trees)
-    v.trees = Array.from({ length: 3 }, () => [
-      emptyBuild(),
-      emptyBuild(),
-      emptyBuild(),
-    ]);
-  delete v.skills;
-  delete v.sp;
-}
-// A deliberately reset branch must stay empty when selected again.
-function initialPlan(role, branch) {
-  const build = role.trees[branch + 1];
-  return branch < 0 || build.configured || build.points.some(Boolean)
-    ? build
-    : role.trees[0];
+function migrateBuilds(state) {
+  for (const role of state.characters) {
+    if (!role.trees) continue;
+    const { points, original } = role.trees[role.branch + 1];
+    role.build = { points, original };
+    delete role.trees;
+  }
 }
 function currentBuild(role = player) {
-  return role.trees[role.branch + 1];
+  return role.build;
 }
 function skillLabel(j, b, i) {
   return i < 6 ? skillNames[j][i] : branchSkills[j][b][i - 6];
@@ -311,27 +300,42 @@ let draft,
   showSecond,
   expanded = -1,
   repeatTimer;
-function startDraft(branch = viewed.branch, second) {
+let selectingBranch;
+function startDraft() {
   editJob = viewed.job;
-  editBranch = branch;
-  draft = structuredClone(initialPlan(viewed, branch));
-  showSecond = second ?? (branch >= 0 && draft.points.some(Boolean));
+  editBranch = viewed.branch;
+  draft = structuredClone(viewed.build);
+  selectingBranch = editBranch < 0;
+  showSecond = editBranch >= 0 && draft.points.some(Boolean);
   expanded = -1;
 }
 function draftChanged() {
+  const saved = viewed.build;
   return (
-    JSON.stringify(draft) !== JSON.stringify(initialPlan(viewed, editBranch))
+    editBranch !== viewed.branch ||
+    draft.points.some((v, i) => v !== saved.points[i]) ||
+    draft.original.some((v, i) => v !== saved.original[i])
   );
 }
 function discardDraft() {
-  return ask("放弃加点", "尚未确认的技能加点将丢失。", "确认放弃");
+  return ask("放弃修改", "尚未保存的分支选择和技能加点将丢失。", "确认放弃");
 }
-async function switchDraft(branch) {
-  if (branch === editBranch) return;
-  if (draftChanged() && !(await discardDraft())) return;
-  startDraft(branch);
+function resetDraft() {
+  draft = emptyBuild();
+  editBranch = s.level >= 30 ? 0 : -1;
+  selectingBranch = true;
+  showSecond = false;
+  expanded = -1;
   panel(2);
   $("sheet").scrollTop = 0;
+}
+function switchDraft(branch) {
+  if (!selectingBranch || s.level < 30 || branch === editBranch) return;
+  editBranch = branch;
+  draft.points.fill(0, 6);
+  draft.original.fill(false);
+  expanded = -1;
+  panel(2);
 }
 function pointAllowed(i, amount) {
   const p = draft.points;
@@ -367,21 +371,23 @@ function holdPoint(e, i, amount) {
   }
   repeatTimer = setTimeout(again, 430);
 }
-function applyDraft(activate = false) {
-  if (activate && (s.level < 30 || editBranch < 0)) return;
-  if (!legal(draft, s.level, editBranch)) return;
-  if (activate) viewed.branch = editBranch;
-  draft.configured = true;
-  viewed.trees[editBranch + 1] = structuredClone(draft);
-  if (viewed === player && editBranch === player.branch) {
+function applyDraft() {
+  if (
+    !draftChanged() ||
+    s.level < 10 ||
+    (editBranch >= 0 && s.level < 30) ||
+    !legal(draft, s.level, editBranch)
+  )
+    return;
+  viewed.branch = editBranch;
+  viewed.build = structuredClone(draft);
+  selectingBranch = editBranch < 0;
+  if (viewed === player) {
     refreshSkills();
     aim();
   }
   panel(2);
-  toast(
-    (activate ? "已转职 · " : "已保存 · ") +
-      (branches[editJob][editBranch] || jobs[editJob]),
-  );
+  toast("已保存 · " + roleName(viewed));
 }
 function skillInfo(i, n) {
   if (!n) return "未学习";
@@ -494,25 +500,30 @@ function skillRow(i) {
 }
 function skillPanel() {
   const [a, b] = remaining(draft, s.level);
-  const changing = editBranch >= 0 && editBranch !== viewed.branch;
+  const unchanged = !draftChanged();
   let t = "";
-  if (s.level >= 30)
+  if (s.level >= 30) {
     t +=
       '<div class="branchTabs">' +
       branches[editJob]
-        .map((j, k) => btn(j, "switchDraft(" + k + ")", editBranch !== k))
+        .map((name, k) =>
+          btn(
+            name,
+            "switchDraft(" + k + ")",
+            editBranch !== k,
+            !selectingBranch && editBranch !== k,
+          ),
+        )
         .join("") +
       "</div>";
-  if (s.level >= 30) {
-    const label = viewed.branch < 0 ? "尚未二转" : "当前 · " + roleName(viewed);
-    t += row(
-      "<small>" + label + "</small>",
-      changing
-        ? btn(viewed.branch < 0 ? "确认二转" : "切换分支", "applyDraft(true)")
-        : "<small>选择分支可预览加点</small>",
-    );
-    if (changing)
-      t += "<small>转职时同时保存加点，原分支方案会保留。</small><br>";
+    t +=
+      "<small>" +
+      (selectingBranch
+        ? draft.points.slice(6).some(Boolean)
+          ? "更换分支会清空二转加点。"
+          : "选择二转分支，保存后生效。"
+        : "更换二转分支请先重置。") +
+      "</small><br>";
   }
   t +=
     "<small>" +
@@ -545,20 +556,15 @@ function skillPanel() {
   for (let k = 0; k < 6; k++) t += skillRow(k + (showSecond ? 6 : 0));
   t +=
     '<div class="skillActions">' +
-    btn("重置", "draft=emptyBuild();panel(2)", true) +
+    btn("重置", "resetDraft()", true, s.level < 10) +
     btn(
       "推荐",
       "draft=recommended(s.level,editBranch);panel(2)",
       true,
       s.level < 10,
     ) +
-    btn("取消", "startDraft(editBranch,showSecond);panel(2)", true) +
-    btn(
-      changing ? "保存方案" : "确认加点",
-      "applyDraft()",
-      false,
-      s.level < 10,
-    ) +
+    btn("取消", "startDraft();panel(2)", true, unchanged) +
+    btn("保存", "applyDraft()", false, unchanged) +
     "</div>";
   return t;
 }

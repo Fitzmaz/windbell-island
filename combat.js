@@ -35,6 +35,7 @@ const heightOf = [0, 49, 78];
 const distance = (a, b) =>
   Math.hypot(a.x - b.x, heightOf[a.lane] - heightOf[b.lane]);
 function refreshSkills() {
+  fox = null;
   const now = Date.now();
   actions = [0, 1].map((i) => activeSpec(player.job, player.branch, i));
   actions.forEach((a, i) => {
@@ -69,6 +70,10 @@ function makeEnemy(point, big = false, elite = false) {
 }
 function spawn(big = false) {
   boss = big;
+  jump = dash = fox = null;
+  castEffects = [];
+  stance = null;
+  walking = false;
   round = 0;
   nextWave = 0;
   normalKills = 0;
@@ -102,38 +107,57 @@ function replenish() {
     enemies.push(makeEnemy(p, false, elite));
   }
 }
+const bounds = [
+  [10, 230],
+  [10, 86],
+  [151, 230],
+];
+const walkSpeed = 74;
+let destination,
+  jump,
+  dash,
+  walking = false,
+  stride = 0;
 function aim() {
   if (!enemies.length) {
-    mob = null;
+    mob = destination = null;
     return;
   }
+  // Finish a pursuit before changing lanes again, even if a wave respawns.
   const priority = (m) =>
     Number(m.big) * 100 +
     Number(m.elite) * 20 +
-    Number(m.lane === mob?.lane) * 4 +
-    Number(player.job === 2 && m.mark > round) * 10;
-  mob = enemies.reduce(
-    (best, m) => (priority(m) > priority(best) ? m : best),
-    enemies[0],
-  );
-  const [lo, hi] = [
-    [10, 230],
-    [10, 86],
-    [151, 230],
-  ][mob.lane];
+    Number(m === mob) * 8 +
+    Number(m.lane === stance?.lane) * 4 +
+    Number(player.job === 2 && m.mark > round) * 10 -
+    (stance ? distance(m, stance) / 100 : 0);
+  mob = enemies.reduce((best, m) => (priority(m) > priority(best) ? m : best));
+  const [lo, hi] = bounds[mob.lane];
   let dir = mob.x < (lo + hi) / 2 ? -1 : 1;
-  let x =
+  const gap =
     player.job === 2
-      ? dir > 0
-        ? lo
-        : hi
-      : clamp(mob.x - dir * (player.job === 1 ? 44 : 25), lo, hi);
-  if (player.job === 2) {
-    const reach = Math.min(
-      actions[0].range,
-      actions[1].shape === "直线" ? actions[1].range : 200,
-    );
-    x = clamp(mob.x - dir * reach, lo, hi);
+      ? Math.min(120, actions[0].range)
+      : player.job === 1
+        ? 44
+        : 25;
+  if (stance && stance.lane === mob.lane) {
+    const side = Math.sign(mob.x - stance.x);
+    if (side && mob.x - side * gap >= lo && mob.x - side * gap <= hi)
+      dir = side;
+  }
+  let x = clamp(mob.x - dir * gap, lo, hi);
+  // Stay on the current side while the target is within a useful firing band.
+  if (stance?.lane === mob.lane) {
+    const dx = mob.x - stance.x;
+    const range = Math.abs(dx);
+    if (
+      player.job !== 0 &&
+      range >= Math.min(gap, hi - lo) * 0.55 &&
+      range <= gap + 10
+    ) {
+      x = stance.x;
+      dir = Math.sign(dx);
+    }
   }
   if (actions[1].shape === "突进") {
     const count = (from, d) =>
@@ -148,10 +172,78 @@ function aim() {
     dir = count(left, 1) >= count(right, -1) ? 1 : -1;
     x = dir > 0 ? left : right;
   }
-  stance = { x, lane: mob.lane, dir };
+  destination = { x, lane: mob.lane, dir };
+  if (!stance) stance = { ...destination };
+  if (!jump && !dash) stance.dir = Math.sign(mob.x - stance.x) || dir;
+}
+function heroHeight() {
+  if (!jump) return heightOf[stance.lane];
+  const p = jump.elapsed / jump.duration;
+  return (
+    heightOf[stance.lane] * (1 - p) +
+    heightOf[jump.lane] * p +
+    4 * p * (1 - p) * 40
+  );
+}
+// Ground travel and airborne time use the same seconds online and offline.
+function advanceMotion(seconds) {
+  walking = false;
+  while (seconds > 0 && destination) {
+    if (dash) {
+      const dx = dash.x - stance.x;
+      const step = clamp(dx, -seconds * 650, seconds * 650);
+      stance.x += step;
+      if (step !== dx) return;
+      seconds -= Math.abs(step) / 650;
+      dash = null;
+      continue;
+    }
+    if (jump) {
+      const dt = Math.min(seconds, jump.duration - jump.elapsed);
+      jump.elapsed += dt;
+      stance.x =
+        jump.start + ((jump.x - jump.start) * jump.elapsed) / jump.duration;
+      if (jump.elapsed < jump.duration) return;
+      seconds -= dt;
+      stance.lane = jump.lane;
+      jump = null;
+      continue;
+    }
+    const cross = destination.lane !== stance.lane;
+    const landing = clamp(stance.x, ...bounds[destination.lane]);
+    const dx = (cross ? landing : destination.x) - stance.x;
+    if (cross && Math.abs(dx) <= 72.00001) {
+      const x = clamp(destination.x, stance.x - 72, stance.x + 72);
+      jump = {
+        start: stance.x,
+        x,
+        lane: destination.lane,
+        elapsed: 0,
+        duration: 0.64,
+      };
+      stance.dir = Math.sign(x - stance.x) || destination.dir;
+      continue;
+    }
+    const travel = cross ? dx - Math.sign(dx) * 72 : dx;
+    const step = clamp(travel, -walkSpeed * seconds, walkSpeed * seconds);
+    stance.x += step;
+    stride += Math.abs(step);
+    walking = step !== travel;
+    stance.dir = Math.sign(mob.x - stance.x) || destination.dir;
+    if (!cross || walking) return;
+    seconds -= Math.abs(step) / walkSpeed;
+  }
+}
+function inBasicRange() {
+  return (
+    mob &&
+    mob.lane === stance.lane &&
+    Math.abs(mob.x - stance.x) <= [34, 115, 190][player.job]
+  );
 }
 function targets(a) {
-  if (!mob) return [];
+  if (!mob || jump || dash) return [];
+  if (a.id === undefined && !inBasicRange()) return [];
   const same = enemies.filter((m) => m.lane === stance.lane);
   const other = enemies.filter((m) => m.lane !== stance.lane);
   const nearest = (list) =>
@@ -251,10 +343,18 @@ function strike(action, now) {
     j = player.job,
     b = player.branch,
     c = combat;
-  const list = action ? targets(action) : [mob];
+  const list = action
+    ? targets(action)
+    : !jump && !dash && inBasicRange()
+      ? [mob]
+      : [];
   if (!list.length || !mob) return false;
   const { shape, power = 100, slot = -1, id = -1, n = 0 } = action || {};
   if (action && !offline) showCast(action, list);
+  if (j === 2 && b === 1) {
+    if (id === 4) sendFox(list[0]);
+    if (id === 5) sendFox(list.find((m) => m.lane !== stance.lane || m.big));
+  }
   const combo = pick(100) < stat.a[9] ? 2 : 1;
   let total = 0,
     bonus = 0,
@@ -317,7 +417,8 @@ function strike(action, now) {
       if (id === 5) s.hp += Math.floor((stat.hp * p[11]) / 100);
     }
     if (id === 3) {
-      stance.x = list[list.length - 1].x;
+      dash = { x: list[list.length - 1].x };
+      walking = false;
       if (list.filter((m) => m.hp <= 0).length >= 2)
         cd[0] = Math.max(0, cd[0] - 300 * p[10]);
     }
@@ -357,6 +458,7 @@ function tick(now = Date.now()) {
   round++;
   replenish();
   aim();
+  if (offline) advanceMotion(1);
   if (s.auto && s.hp < stat.hp * 0.35) useSkill(2, now);
   const c = combat,
     p = currentBuild().points;
@@ -365,13 +467,15 @@ function tick(now = Date.now()) {
     c.pulse = null;
     settle();
   }
-  if (player.job === 2 && player.branch === 1 && p[10] && round % 2 === 0)
-    damage(
-      enemies.find((m) => m.lane !== stance.lane) || mob,
-      (40 + p[10] * 5) * (1 + p[8] * 0.03),
-    );
+  if (player.job === 2 && player.branch === 1 && p[10] && round % 2 === 0) {
+    const prey = enemies.find((m) => m.lane !== stance.lane) || mob;
+    if (prey) {
+      sendFox(prey);
+      damage(prey, (40 + p[10] * 5) * (1 + p[8] * 0.03));
+    }
+  }
   if (c.until <= round) c.shield = 0;
-  if (c.shield && player.job === 0 && player.branch === 1 && p[10]) {
+  if (!jump && c.shield && player.job === 0 && player.branch === 1 && p[10]) {
     for (const t of enemies
       .filter((m) => distance(m, stance) <= 34)
       .slice(0, 3))
@@ -401,7 +505,8 @@ function tick(now = Date.now()) {
       .filter(
         (m) =>
           m.freeze <= round &&
-          (m.big || (m.lane === stance.lane && distance(m, stance) <= 26)),
+          (m.big ||
+            (!jump && m.lane === stance.lane && distance(m, stance) <= 26)),
       )
       .slice(0, 2);
     for (const m of attackers) {
@@ -427,6 +532,49 @@ function tick(now = Date.now()) {
   } else if (s.auto && s.hp < stat.hp * 0.35) useSkill(2, now);
 }
 
+let fox = null;
+function sendFox(target) {
+  if (offline || !target) return;
+  fox ??= { x: stance.x, h: heroHeight() + 25 };
+  fox.attack = {
+    start: performance.now(),
+    fromX: fox.x,
+    fromH: fox.h,
+    x: target.x,
+    h: heightOf[target.lane] + 12,
+  };
+}
+function drawFox(time, dt) {
+  if (player.job !== 2 || player.branch !== 1) {
+    fox = null;
+    return;
+  }
+  const side = stance.x < 33 ? 1 : stance.x > 207 ? -1 : -stance.dir;
+  const home = stance.x + side * 21;
+  const height = heroHeight() + 26 + Math.sin(time / 260) * 2;
+  fox ??= { x: home, h: height };
+  let dir = stance.dir;
+  const a = fox.attack;
+  if (a) {
+    const p = clamp((time - a.start) / 340, 0, 1);
+    const u = 1 - (1 - p) ** 3;
+    dir = Math.sign(a.x - a.fromX) || dir;
+    fox.x = a.fromX + (a.x - a.fromX) * u;
+    fox.h = a.fromH + (a.h - a.fromH) * u + Math.sin(p * Math.PI) * 15;
+    if (p > 0.45) {
+      const y = ground - a.h;
+      for (let k = -1; k <= 1; k++)
+        line(a.x - 7 + k * 4, y + 4, a.x + 4 + k * 4, y - 8, 2, "#ffe77a");
+    }
+    if (p === 1) fox.attack = null;
+  } else {
+    const ease = 1 - Math.exp(-dt * 8);
+    if (Math.abs(home - fox.x) > 15) dir = Math.sign(home - fox.x);
+    fox.x += (home - fox.x) * ease;
+    fox.h += (height - fox.h) * ease;
+  }
+  skyFox(fox.x, ground - 3 - fox.h, dir, time, !!a);
+}
 let castEffects = [];
 function showCast(action, list) {
   const start = performance.now();

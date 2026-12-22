@@ -43,8 +43,9 @@ function hero(x, y, job = 0, step = 0, gear = 0, offhand = "") {
   line(-6, -10, -16, -8 + step, 3, ink);
   line(-6, -10, -16, -8 + step, 2, "#fa4837");
   for (let i of [-1, 1]) {
-    r(i * 4 - 2 + step * i, -4, 5, 5, ink);
-    r(i * 4 - 1 + step * i, -3, 3, 2, "#a96139");
+    const lift = step * i > 0 ? 2 : 0;
+    r(i * 4 - 2 + step * i, -4 - lift, 5, 5, ink);
+    r(i * 4 - 1 + step * i, -3 - lift, 3, 2, "#a96139");
   }
   stamp(
     [
@@ -117,6 +118,66 @@ function hero(x, y, job = 0, step = 0, gear = 0, offhand = "") {
     for (let i = -9; i <= 9; i++) r(13 - Math.abs(i) * 0.55, i - 9, 2, 2, gold);
     r(9, -17, 1, 18, cream);
   }
+  c.restore();
+}
+// A winged fox stays above the hunter's shoulder and dives at marked prey.
+function skyFox(x, y, dir, t, diving) {
+  c.save();
+  c.translate(Math.round(x), Math.round(y));
+  c.scale(dir, 1);
+  const flutter = Math.round(Math.sin(t / 85) * 2);
+  const palette = {
+    k: ink,
+    o: "#fa8934",
+    s: "#c74b2c",
+    a: "#ffbe54",
+    w: cream,
+    g: "#59f8da",
+    b: "#2886a7",
+  };
+  stamp(
+    [
+      "kkk.........",
+      "kwwkk.......",
+      ".kwwwkk...kk",
+      ".kwwaookkkoo",
+      "..kaoooossoo",
+      "...kosssoooo",
+      "....kkkkkkkk",
+    ],
+    -14,
+    -5 + flutter,
+    palette,
+  );
+  stamp(
+    [
+      "...kk......kk.",
+      "...kok....kok.",
+      "...kaokkkkoak.",
+      "...kaoooooook.",
+      "..koaaaooaaook",
+      "..koowkoowkwok",
+      ".kkowwkwwwkwwk",
+      "koookwwwkwwwk.",
+      "kaoookwwwwwk..",
+      "koooobggggbk..",
+      ".ksoowwbwwk...",
+      "..kkokkkokk...",
+    ],
+    -6,
+    -9,
+    palette,
+  );
+  stamp(
+    ["kkk....", "kgwkk..", ".kwwwkk", "..kggwk", "...kkk."],
+    -10,
+    -4 + (diving ? -2 : flutter),
+    palette,
+  );
+  r(-3, 3, 2, diving ? 1 : 2, cream);
+  r(2, 3, 2, diving ? 1 : 2, cream);
+  r(6, -11, 1, 3, "#fff5a3");
+  r(5, -10, 3, 1, cream);
   c.restore();
 }
 function slime(x, y, type, bounce) {

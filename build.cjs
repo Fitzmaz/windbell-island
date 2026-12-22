@@ -24,7 +24,7 @@ function prepareMaxLevel() {
   for (const role of s.characters) {
     const { wear: outfit, job } = role;
     role.branch = 0;
-    role.trees = [-1, 0, 1].map((b) => recommended(60, b));
+    role.build = recommended(60, role.branch);
     for (const d of catalog) {
       if (d.z !== s.zone || (d.job >= 0 && d.job !== job)) continue;
       if (
