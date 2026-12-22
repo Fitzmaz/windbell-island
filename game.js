@@ -73,6 +73,7 @@ let s = data || {
   hat: true,
   time: Date.now(),
 };
+s.keepCount ??= 3;
 // Merge retired 40% rolls into 70% rolls within the same equipment category.
 if (s.scroll.length === 12) {
   s.scroll = [0, 4, 8].flatMap((i) => [
@@ -295,34 +296,44 @@ function save() {
   s.time = Date.now();
   localStorage.setItem(key, JSON.stringify(s));
 }
+function protectedGear(item) {
+  return item.lock || item.used > 0 || def(item).set;
+}
+// Score a single piece against an empty loadout. Shared gear uses its best eligible job.
+function itemScore(item) {
+  const d = def(item);
+  const score = (job) =>
+    rating(statsFor({ [d.p]: item }, job)) - rating(statsFor({}, job));
+  return d.job < 0
+    ? Math.max(...jobs.map((_, job) => score(job)))
+    : score(d.job);
+}
+function storeGear(item) {
+  s.bag.push(item);
+  if (protectedGear(item)) return true;
+  const copies = s.bag.filter(
+    (o) =>
+      o.id === item.id &&
+      !protectedGear(o) &&
+      !(o === selected && [6, 7].includes(page) && o !== item),
+  );
+  if (copies.length <= s.keepCount) return true;
+  const ranked = copies
+    .map((o) => ({ o, score: itemScore(o) }))
+    .sort((a, b) => b.score - a.score || b.o.q - a.o.q);
+  const excess = new Set(ranked.slice(s.keepCount).map((entry) => entry.o));
+  for (const o of excess) sell(o);
+  s.bag = s.bag.filter((o) => !excess.has(o));
+  return !excess.has(item);
+}
 function collect(o) {
   if (!s.seen.includes(o.id)) s.seen.push(o.id);
   drops++;
-  if (o.q < s.filter && !def(o).set) {
+  if (o.q < s.filter && !protectedGear(o)) {
     sell(o);
     return;
   }
-  if (s.bag.length >= 100) {
-    let worst = s.bag.reduce(
-      (best, x) =>
-        !([6, 7].includes(page) && x === selected) &&
-        !x.lock &&
-        !def(x).set &&
-        !x.used &&
-        (!best || x.q < best.q)
-          ? x
-          : best,
-      null,
-    );
-    if (!worst || (!def(o).set && worst.q >= o.q)) {
-      sell(o);
-      return;
-    }
-    sell(worst);
-    s.bag.splice(s.bag.indexOf(worst), 1);
-  }
-  s.bag.push(o);
-  if (!offline) log("获得　" + nameOf(o));
+  if (storeGear(o) && !offline) log("获得　" + nameOf(o));
 }
 function sell(o) {
   s.gold += (def(o).z + 1) * (o.q + 1) * 8;
@@ -624,7 +635,7 @@ const limit = (p) => [7, 5, 7, 7, 5, 5, 5, 3, 3, 5][p],
   group = (p) => (p === 0 ? 0 : p === 7 || p === 8 ? 6 : 3);
 const desc = (o) =>
   nameOf(o) +
-  "　<small>" +
+  "<br><small>" +
   gearType(def(o)) +
   " · " +
   parts[def(o).p] +
@@ -796,29 +807,32 @@ function equip() {
   let p = def(selected).p,
     old = loadout()[p];
   const detach = removesOffhand(selected);
-  const extra = (old === selected ? 1 : old ? 0 : -1) + (detach ? 1 : 0);
-  if (extra > 0 && s.bag.length + extra > 100)
-    return toast("请先腾出 " + extra + " 个背包格");
+  const previousSold = sold;
   if (old === selected) {
-    if (s.bag.length >= 100) return toast("背包已满");
     delete loadout()[p];
-    s.bag.unshift(old);
+    storeGear(old);
   } else {
     let i = s.bag.indexOf(selected);
     if (i < 0) return toast("装备已自动出售");
     s.bag.splice(i, 1);
-    if (old) s.bag.unshift(old);
+    if (old) storeGear(old);
     loadout()[p] = selected;
   }
   if (detach) {
-    s.bag.unshift(loadout()[9]);
+    storeGear(loadout()[9]);
     delete loadout()[9];
   }
+  if (sold > previousSold)
+    toast("同名装备已自动分解 " + (sold - previousSold) + " 件");
   panel(0);
 }
 function scrap(all = false) {
+  const visible = new Set(displayedBag);
   s.bag = s.bag.filter((o) => {
-    if (o.lock || !(all ? o.q <= 1 && !o.used && !def(o).set : o === selected))
+    if (
+      o.lock ||
+      !(all ? visible.has(o) && o.q <= 1 && !protectedGear(o) : o === selected)
+    )
       return true;
     sell(o);
     return false;
@@ -843,11 +857,98 @@ function craft(id) {
     cost = 10 + d.z * 5;
   if (d.set || levels[d.z] > s.level || (d.job >= 0 && d.job !== viewJob))
     return;
-  if (s.ore < cost || s.bag.length >= 100) return toast("材料不足或背包已满");
+  if (s.ore < cost) return toast("材料不足");
   s.ore -= cost;
-  s.bag.unshift(make(d, 2 + pick(3)));
+  resetFilters();
+  if (!storeGear(make(d, 2 + pick(3)))) toast("同名装备评分未入选，已分解");
   if (!s.seen.includes(id)) s.seen.push(id);
   panel(1);
+}
+const bagFilters = { job: -1, p: -1, z: -1, q: -1 };
+function resetFilters() {
+  for (const key in bagFilters) bagFilters[key] = -1;
+}
+function matchesBag(o) {
+  const d = def(o),
+    { job, p, z, q } = bagFilters;
+  return (
+    (job < 0 || (job === 3 ? d.job < 0 : d.job < 0 || d.job === job)) &&
+    (p < 0 || d.p === p) &&
+    (z < 0 || d.z === z) &&
+    (q < 0 || o.q === q)
+  );
+}
+function filterMenu(key, label, labels) {
+  return (
+    '<select aria-label="' +
+    label +
+    '" onchange="bagFilters.' +
+    key +
+    '=Number(this.value);panel(1)">' +
+    [label, ...labels]
+      .map(
+        (name, i) =>
+          '<option value="' +
+          (i - 1) +
+          '" ' +
+          (bagFilters[key] === i - 1 ? "selected" : "") +
+          ">" +
+          name +
+          "</option>",
+      )
+      .join("") +
+    "</select>"
+  );
+}
+function bagPanel() {
+  displayedBag = s.bag.filter(matchesBag).reverse();
+  const count = displayedBag.filter(
+    (o) => o.q <= 1 && !protectedGear(o),
+  ).length;
+  return (
+    row(
+      "显示 " +
+        displayedBag.length +
+        " / " +
+        s.bag.length +
+        " 件　碎片 " +
+        s.ore,
+      btn("重置筛选", "resetFilters();panel(1)", true),
+    ) +
+    '<div class="bag-filters">' +
+    filterMenu("job", "职业", [...jobs, "通用"]) +
+    filterMenu("p", "部位", parts) +
+    filterMenu(
+      "z",
+      "等级",
+      levels.map((l) => "Lv." + l),
+    ) +
+    filterMenu("q", "品质", quality) +
+    "</div>" +
+    row(
+      "<small>同名保留前 " + s.keepCount + " 件 · 受保护装备另计</small>",
+      btn("分解灰白 (" + count + ")", "scrap(true)", true, !count),
+    ) +
+    (displayedBag
+      .map((x, k) =>
+        card(
+          row(
+            "<b>" +
+              itemScore(x) +
+              " 分</b> · " +
+              desc(x) +
+              (protectedGear(x) && !x.lock ? "　<small>已保护</small>" : ""),
+            btn("查看", "bagAction(" + k + ",false)", true),
+          ),
+        ),
+      )
+      .join("") ||
+      card(
+        s.bag.length
+          ? "没有符合筛选条件的装备。"
+          : "暂无装备，击败芽团即可获得。",
+      ))
+  );
 }
 let bookZone = 0,
   report = "";
@@ -856,7 +957,7 @@ function panel(i) {
     scroll = same ? $("sheet").scrollTop : 0;
   if (i === 8) viewJob = s.job;
   page = i;
-  if (i === 1 || i === 9) displayedBag = s.bag.slice();
+  if (i === 9) displayedBag = s.bag.slice();
   stat = recalc();
   hud();
   save();
@@ -946,19 +1047,7 @@ function panel(i) {
       "</div>";
   }
   if (i === 9) t = picker(activePart);
-  if (i === 1)
-    t =
-      row(
-        "背包 " + s.bag.length + "/100　碎片 " + s.ore,
-        btn("分解灰白", "scrap(true)", true),
-      ) +
-      "<small>分解返还金币与碎片，锁定、强化和首领装备不参与批量分解。</small>" +
-      (s.bag
-        .map((x, k) =>
-          card(row(desc(x), btn("查看", "bagAction(" + k + ",false)", true))),
-        )
-        .reverse()
-        .join("") || card("暂无装备，击败芽团即可获得。"));
+  if (i === 1) t = bagPanel();
   if (i === 2)
     t =
       card(
@@ -1064,6 +1153,19 @@ function panel(i) {
   if (i === 5)
     t =
       card(
+        row(
+          "同名装备保留数量",
+          btn("−", "s.keepCount--;panel(5)", true, s.keepCount <= 1) +
+            "<b>" +
+            s.keepCount +
+            " 件</b>" +
+            btn("＋", "s.keepCount++;panel(5)", true, s.keepCount >= 10),
+        ) +
+          "<small>下次同名装备入包时按单件评分保留前 " +
+          s.keepCount +
+          " 件。通用装备取三系最高分。锁定、强化过的装备和首领装备不参与淘汰，也不占名额。</small>",
+      ) +
+      card(
         "自动分解低于以下品质的掉落<br>" +
           quality
             .slice(0, 4)
@@ -1075,7 +1177,7 @@ function panel(i) {
               ),
             )
             .join("") +
-          "<br><small>背包满时优先替换低品质未锁定普通掉落。没有合适位置时，新掉落转为金币和碎片。</small>",
+          "<br><small>品质过滤先于评分，只影响新掉落的普通装备。分解可获得金币与碎片。</small>",
       ) +
       card(
         btn(s.hat ? "隐藏帽子" : "显示帽子", "s.hat=!s.hat;panel(5)", true) +

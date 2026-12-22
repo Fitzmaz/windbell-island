@@ -49,13 +49,10 @@ async function run() {
           s.won[0],
         ];
       }),
-      [17, 100, 1, 1, 0],
+      [17, 31, 1, 1, 0],
     );
     await p.reload();
-    assert.deepEqual(
-      await p.evaluate(() => [s.level, s.bag.length]),
-      [17, 100],
-    );
+    assert.deepEqual(await p.evaluate(() => [s.level, s.bag.length]), [17, 31]);
     assert.deepEqual(
       await p.evaluate(() => {
         for (let i = 1; i < 6; i++) {
@@ -64,7 +61,7 @@ async function run() {
         }
         return [s.level, s.zone, s.bag.length];
       }),
-      [60, 5, 100],
+      [60, 5, 181],
     );
     // Import a pre-update save with a full bag and an advanced warrior.
     await p.evaluate(() => {
@@ -82,6 +79,7 @@ async function run() {
         ...Array.from({ length: 97 }, () => item(7, 4)),
       ];
       s.scroll = [5, 3, 2, 1, 3, 2, 1, 0, 2, 1, 0, 0];
+      s.filter = 5; // Keep the test fixture stable while the UI is open.
       s.zone = 0;
       s.job = 0;
       s.branch = 1;
@@ -224,13 +222,11 @@ async function run() {
       const two = item(0, "双手");
       s.bag = [two, ...Array.from({ length: 99 }, () => item(3))];
       selected = two;
-      equip();
-      check(stat.block === 0.25 && s.bag.length === 100, "满包保护");
-      s.bag.pop();
+
       const expected = gearScore(0) + candidates(0)[0].delta;
       equip();
       check(
-        !s.wear[9] && s.bag.length === 100 && gearScore(0) === expected,
+        !s.wear[9] && s.bag.length === 101 && gearScore(0) === expected,
         "自动卸盾与评分一致",
       );
       choose(2);
@@ -264,9 +260,71 @@ async function run() {
       ]),
       [101, true, 0],
     );
+    await p.locator("#settings").click();
+    await click("−");
+    await p.reload();
+    assert.equal(await p.evaluate(() => s.keepCount), 2);
+    const bagChecks = await p.evaluate(() => {
+      const results = [];
+      function check(ok, label) {
+        if (!ok) results.push(label);
+      }
+      s.bag = [];
+      s.filter = 0;
+      const piece = (base, q = 1) => ({
+        ...make(catalog[0], q),
+        base,
+        a: 0,
+        v: 1,
+      });
+      const locked = { ...piece(1), lock: true },
+        used = { ...piece(2), used: 1 };
+      collect(locked);
+      collect(used);
+      for (let i = 0; i < 105; i++) collect(make(catalog[10], 3));
+      const gold = s.gold,
+        ore = s.ore;
+      collect(piece(8, 4));
+      collect(piece(17));
+      collect(piece(14));
+      collect(piece(7, 4));
+      check(
+        s.bag
+          .filter((x) => x.id === 0 && !protectedGear(x))
+          .map((x) => x.base)
+          .join() === "17,14",
+        "按评分淘汰",
+      );
+      check(s.ore === ore + 2 && s.gold === gold + 80, "分解收益");
+      check(
+        s.bag.includes(locked) && s.bag.includes(used) && s.bag.length === 109,
+        "保护不占名额",
+      );
+      craft(2);
+      check(s.bag.length === 110, "超百件制作");
+      collect({ ...make(catalog[11], 1), lock: true });
+      s.filter = 5;
+      panel(1);
+      return results;
+    });
+    assert.deepEqual(bagChecks, []);
+    if (process.env.BAG_PREVIEW)
+      await p.screenshot({ path: process.env.BAG_PREVIEW });
+    for (const [key, value] of [
+      ["职业", "0"],
+      ["部位", "0"],
+      ["等级", "0"],
+      ["品质", "1"],
+    ])
+      await p.getByLabel(key, { exact: true }).selectOption(value);
+    assert.equal(await p.locator("#sheet .card").count(), 4);
+    await click("分解灰白 (2)");
+    assert.equal(await p.locator("#sheet .card").count(), 2);
+    await click("重置筛选");
+    assert.equal(await p.locator("#sheet .card").count(), 109);
     assert.deepEqual(errors, []);
     console.log(
-      "通过：装备、强化、技能、首领、离线收益、存档、等级上限、职业配装、武器互斥、整套评分、后台强化和卷轴迁移",
+      "通过：装备、强化、技能、首领、离线收益、存档、等级上限、职业配装、武器互斥、整套评分、后台强化、卷轴迁移、背包保留数量、评分淘汰和筛选",
     );
   } finally {
     await browser.close();
