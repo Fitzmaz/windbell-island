@@ -318,12 +318,17 @@ function startDraft(branch = viewed.branch, second) {
   showSecond = second ?? (branch >= 0 && draft.points.some(Boolean));
   expanded = -1;
 }
-function switchDraft(branch) {
-  if (
-    JSON.stringify(draft) !== JSON.stringify(initialPlan(viewed, editBranch)) &&
-    !confirm("放弃尚未确认的加点？")
-  )
-    return;
+function draftChanged() {
+  return (
+    JSON.stringify(draft) !== JSON.stringify(initialPlan(viewed, editBranch))
+  );
+}
+function discardDraft() {
+  return ask("放弃加点", "尚未确认的技能加点将丢失。", "确认放弃");
+}
+async function switchDraft(branch) {
+  if (branch === editBranch) return;
+  if (draftChanged() && !(await discardDraft())) return;
   startDraft(branch);
   panel(2);
   $("sheet").scrollTop = 0;
@@ -362,8 +367,10 @@ function holdPoint(e, i, amount) {
   }
   repeatTimer = setTimeout(again, 430);
 }
-function applyDraft() {
+function applyDraft(activate = false) {
+  if (activate && (s.level < 30 || editBranch < 0)) return;
   if (!legal(draft, s.level, editBranch)) return;
+  if (activate) viewed.branch = editBranch;
   draft.configured = true;
   viewed.trees[editBranch + 1] = structuredClone(draft);
   if (viewed === player && editBranch === player.branch) {
@@ -371,7 +378,10 @@ function applyDraft() {
     aim();
   }
   panel(2);
-  toast("已保存 · " + (branches[editJob][editBranch] || jobs[editJob]));
+  toast(
+    (activate ? "已转职 · " : "已保存 · ") +
+      (branches[editJob][editBranch] || jobs[editJob]),
+  );
 }
 function skillInfo(i, n) {
   if (!n) return "未学习";
@@ -484,7 +494,7 @@ function skillRow(i) {
 }
 function skillPanel() {
   const [a, b] = remaining(draft, s.level);
-  const current = viewed === player && editBranch === player.branch;
+  const changing = editBranch >= 0 && editBranch !== viewed.branch;
   let t = "";
   if (s.level >= 30)
     t +=
@@ -493,14 +503,23 @@ function skillPanel() {
         .map((j, k) => btn(j, "switchDraft(" + k + ")", editBranch !== k))
         .join("") +
       "</div>";
+  if (s.level >= 30) {
+    const label = viewed.branch < 0 ? "尚未二转" : "当前 · " + roleName(viewed);
+    t += row(
+      "<small>" + label + "</small>",
+      changing
+        ? btn(viewed.branch < 0 ? "确认二转" : "切换分支", "applyDraft(true)")
+        : "<small>选择分支可预览加点</small>",
+    );
+    if (changing)
+      t += "<small>转职时同时保存加点，原分支方案会保留。</small><br>";
+  }
   t +=
     "<small>" +
-    (current ? "当前出战" : "仅编辑配点，不切换出战") +
+    (viewed === player ? "出战角色" : "备用角色") +
     " · Lv.10 起每级 3 SP · 可免费重置</small>";
   if (s.level < 10)
     t += card("Lv.10 开放加点，当前使用强击和范围爆发。可点技能名预览成长。");
-  if (s.level >= 30 && editBranch < 0)
-    t += card("在角色页选择二转分支后生效。可先点上方分支预配。");
   t +=
     '<div class="branchTabs">' +
     btn(
@@ -523,11 +542,6 @@ function skillPanel() {
     preview.join("　＋　") +
     "</b></div>";
   t += "<small>点名称看成长 · 长按加减 · 二转 SP 可补一转</small>";
-  if (editBranch >= 0 && editBranch !== viewed.branch)
-    t +=
-      "<br><small>确认只保存方案，去角色页选择「" +
-      branches[editJob][editBranch] +
-      "」出战。</small>";
   for (let k = 0; k < 6; k++) t += skillRow(k + (showSecond ? 6 : 0));
   t +=
     '<div class="skillActions">' +
@@ -539,7 +553,12 @@ function skillPanel() {
       s.level < 10,
     ) +
     btn("取消", "startDraft(editBranch,showSecond);panel(2)", true) +
-    btn("确认加点", "applyDraft()", false, s.level < 10) +
+    btn(
+      changing ? "保存方案" : "确认加点",
+      "applyDraft()",
+      false,
+      s.level < 10,
+    ) +
     "</div>";
   return t;
 }

@@ -86,6 +86,7 @@
     .coin,
     .slot,
     .location,
+    dialog,
     article,
     .action {
       background: #253047;
@@ -403,14 +404,31 @@
       border-radius: 6px;
       font-size: 3.5cqw;
     }
-    .member .branchTabs {
-      margin-top: 1.5cqw;
+    dialog {
+      width: 86cqw;
+      padding: 4cqw;
+      color: inherit;
+      font: inherit;
+      font-size: 3.6cqw;
+      line-height: 1.65;
     }
-    .member .branchTabs button:disabled {
-      opacity: 1;
-      background: #4a3d31;
-      color: #ffda85;
-      box-shadow: inset 0 0 0 1px #d99e53;
+    dialog::backdrop {
+      background: #091428ac;
+    }
+    dialog p {
+      white-space: pre-line;
+      margin: 2cqw 0 4cqw;
+    }
+    dialog b {
+      color: #ffdf8c;
+      font-size: 4.6cqw;
+    }
+    h3 .backList {
+      width: auto;
+      font-size: 3.3cqw;
+      color: #b7defe;
+      margin-right: auto;
+      min-height: 9cqw;
     }
     .member.deployed {
       border-color: #ffc262;
@@ -597,6 +615,20 @@
       <nav id="nav"></nav>
     </footer>
     <div id="shade" hidden><article id="sheet"></article></div>
+    <dialog
+      id="decision"
+      aria-labelledby="decisionTitle"
+      aria-describedby="decisionText"
+    >
+      <form method="dialog">
+        <b id="decisionTitle"></b>
+        <p id="decisionText"></p>
+        <div class="branchTabs">
+          <button class="action blue" value="cancel" autofocus>取消</button
+          ><button class="action" value="ok" id="acceptDecision"></button>
+        </div>
+      </form>
+    </dialog>
     <div id="toast"></div>
   </main>
   <script>
@@ -1379,12 +1411,17 @@ function startDraft(branch = viewed.branch, second) {
   showSecond = second ?? (branch >= 0 && draft.points.some(Boolean));
   expanded = -1;
 }
-function switchDraft(branch) {
-  if (
-    JSON.stringify(draft) !== JSON.stringify(initialPlan(viewed, editBranch)) &&
-    !confirm("放弃尚未确认的加点？")
-  )
-    return;
+function draftChanged() {
+  return (
+    JSON.stringify(draft) !== JSON.stringify(initialPlan(viewed, editBranch))
+  );
+}
+function discardDraft() {
+  return ask("放弃加点", "尚未确认的技能加点将丢失。", "确认放弃");
+}
+async function switchDraft(branch) {
+  if (branch === editBranch) return;
+  if (draftChanged() && !(await discardDraft())) return;
   startDraft(branch);
   panel(2);
   $("sheet").scrollTop = 0;
@@ -1423,8 +1460,10 @@ function holdPoint(e, i, amount) {
   }
   repeatTimer = setTimeout(again, 430);
 }
-function applyDraft() {
+function applyDraft(activate = false) {
+  if (activate && (s.level < 30 || editBranch < 0)) return;
   if (!legal(draft, s.level, editBranch)) return;
+  if (activate) viewed.branch = editBranch;
   draft.configured = true;
   viewed.trees[editBranch + 1] = structuredClone(draft);
   if (viewed === player && editBranch === player.branch) {
@@ -1432,7 +1471,10 @@ function applyDraft() {
     aim();
   }
   panel(2);
-  toast("已保存 · " + (branches[editJob][editBranch] || jobs[editJob]));
+  toast(
+    (activate ? "已转职 · " : "已保存 · ") +
+      (branches[editJob][editBranch] || jobs[editJob]),
+  );
 }
 function skillInfo(i, n) {
   if (!n) return "未学习";
@@ -1545,7 +1587,7 @@ function skillRow(i) {
 }
 function skillPanel() {
   const [a, b] = remaining(draft, s.level);
-  const current = viewed === player && editBranch === player.branch;
+  const changing = editBranch >= 0 && editBranch !== viewed.branch;
   let t = "";
   if (s.level >= 30)
     t +=
@@ -1554,14 +1596,23 @@ function skillPanel() {
         .map((j, k) => btn(j, "switchDraft(" + k + ")", editBranch !== k))
         .join("") +
       "</div>";
+  if (s.level >= 30) {
+    const label = viewed.branch < 0 ? "尚未二转" : "当前 · " + roleName(viewed);
+    t += row(
+      "<small>" + label + "</small>",
+      changing
+        ? btn(viewed.branch < 0 ? "确认二转" : "切换分支", "applyDraft(true)")
+        : "<small>选择分支可预览加点</small>",
+    );
+    if (changing)
+      t += "<small>转职时同时保存加点，原分支方案会保留。</small><br>";
+  }
   t +=
     "<small>" +
-    (current ? "当前出战" : "仅编辑配点，不切换出战") +
+    (viewed === player ? "出战角色" : "备用角色") +
     " · Lv.10 起每级 3 SP · 可免费重置</small>";
   if (s.level < 10)
     t += card("Lv.10 开放加点，当前使用强击和范围爆发。可点技能名预览成长。");
-  if (s.level >= 30 && editBranch < 0)
-    t += card("在角色页选择二转分支后生效。可先点上方分支预配。");
   t +=
     '<div class="branchTabs">' +
     btn(
@@ -1584,11 +1635,6 @@ function skillPanel() {
     preview.join("　＋　") +
     "</b></div>";
   t += "<small>点名称看成长 · 长按加减 · 二转 SP 可补一转</small>";
-  if (editBranch >= 0 && editBranch !== viewed.branch)
-    t +=
-      "<br><small>确认只保存方案，去角色页选择「" +
-      branches[editJob][editBranch] +
-      "」出战。</small>";
   for (let k = 0; k < 6; k++) t += skillRow(k + (showSecond ? 6 : 0));
   t +=
     '<div class="skillActions">' +
@@ -1600,7 +1646,12 @@ function skillPanel() {
       s.level < 10,
     ) +
     btn("取消", "startDraft(editBranch,showSecond);panel(2)", true) +
-    btn("确认加点", "applyDraft()", false, s.level < 10) +
+    btn(
+      changing ? "保存方案" : "确认加点",
+      "applyDraft()",
+      false,
+      s.level < 10,
+    ) +
     "</div>";
   return t;
 }
@@ -2547,6 +2598,17 @@ function readSave(text) {
   if (format !== "windbell-v3") migrateCharacters(v);
   return v;
 }
+function ask(title, message, accept) {
+  const dialog = $("decision");
+  $("decisionTitle").textContent = title;
+  $("decisionText").textContent = message;
+  $("acceptDecision").textContent = accept;
+  dialog.returnValue = "";
+  return new Promise((resolve) => {
+    dialog.onclose = () => resolve(dialog.returnValue === "ok");
+    dialog.showModal();
+  });
+}
 async function importSave(input) {
   const file = input.files[0];
   input.value = "";
@@ -2560,7 +2622,8 @@ async function importSave(input) {
   }
   const restored = activeCharacter(next);
   if (
-    !confirm(
+    !(await ask(
+      "导入存档",
       "导入 " +
         roleName(restored) +
         " · " +
@@ -2572,8 +2635,9 @@ async function importSave(input) {
         next.bag.length +
         " 件\n保存于 " +
         new Date(next.time).toLocaleString() +
-        "\n\n将覆盖本机当前进度，建议先导出备份。确认导入？",
-    )
+        "\n\n将覆盖本机当前进度，建议先导出备份。",
+      "确认导入",
+    ))
   )
     return;
   next.time = Date.now();
@@ -2996,7 +3060,14 @@ function bagAction(index, wearNow) {
   if (wearNow) equip();
   else panel(6);
 }
+let rosterScroll = null;
+async function leaveSheet(back = false) {
+  if (page === 2 && draftChanged() && !(await discardDraft())) return;
+  if (back) panel(0);
+  else closePanel();
+}
 function closePanel() {
+  rosterScroll = null;
   stopRepeat();
   finishCraft();
   pickerScroll = null;
@@ -3010,9 +3081,10 @@ function closePanel() {
   hud();
 }
 $("shade").onclick = (e) => {
-  if (e.target === $("shade")) closePanel();
+  if (e.target === $("shade")) leaveSheet();
 };
 function manage(id, i) {
+  rosterScroll = $("sheet").scrollTop;
   viewed = s.characters.find((r) => r.id === id);
   bookJob = viewed.job;
   panel(i);
@@ -3038,12 +3110,13 @@ function switchCharacter(id) {
   aim();
   panel(0);
 }
-function removeCharacter(id) {
+async function removeCharacter(id) {
   const r = s.characters.find((r) => r.id === id);
   if (!r || s.characters.length === 1) return;
   const next = s.characters.find((other) => other !== r);
   if (
-    !confirm(
+    !(await ask(
+      "删除角色",
       "删除 " +
         roleName(r) +
         " #" +
@@ -3052,7 +3125,8 @@ function removeCharacter(id) {
         (player === r
           ? "将改由 " + roleName(next) + " #" + next.id + " 出战。"
           : ""),
-    )
+      "确认删除",
+    ))
   )
     return;
   for (const item of Object.values(r.wear)) {
@@ -3062,16 +3136,6 @@ function removeCharacter(id) {
   s.characters = s.characters.filter((other) => other !== r);
   if (player === r) switchCharacter(next.id);
   else panel(0);
-}
-function setBranch(index, id = player.id) {
-  if (s.level < 30) return;
-  const r = s.characters.find((r) => r.id === id);
-  const plan = structuredClone(initialPlan(r, index));
-  plan.configured = true;
-  r.trees[index + 1] = plan;
-  r.branch = index;
-  if (r === player) refreshSkills();
-  panel(0);
 }
 function roster() {
   return (
@@ -3100,20 +3164,6 @@ function roster() {
               ? '<b class="online">出战中</b>'
               : btn("切换出战", "switchCharacter(" + r.id + ")"),
           ) +
-          (s.level >= 30
-            ? '<div class="branchTabs">' +
-              branches[r.job]
-                .map((name, b) =>
-                  btn(
-                    name,
-                    "setBranch(" + b + "," + r.id + ")",
-                    r.branch !== b,
-                    r.branch === b,
-                  ),
-                )
-                .join("") +
-              "</div>"
-            : "") +
           '<div class="memberActions">' +
           btn("装备", "manage(" + r.id + ",10)", true) +
           btn("技能", "manage(" + r.id + ",2)", true) +
@@ -3128,7 +3178,7 @@ function roster() {
       })
       .join("") +
     "<small>装备和技能按角色保存。" +
-    (s.level < 30 ? "Lv.30 开放二转。" : "点击分支名称可切换二转。") +
+    (s.level < 30 ? "Lv.30 开放二转。" : "在技能页选择二转分支。") +
     "</small>"
   );
 }
@@ -3458,6 +3508,8 @@ function panel(i) {
     finishCraft();
   }
   if (i === 8 || i === 0) {
+    if (i === 0 && rosterScroll !== null) scroll = rosterScroll;
+    rosterScroll = null;
     viewed = player;
     bookJob = player.job;
   }
@@ -3751,16 +3803,19 @@ function panel(i) {
         btn("返回", "panel(6)", true);
   }
   if (i === 8) t = card(report) + btn("收下", "closePanel()");
-  if (i === 10 || i === 2) t += btn("返回角色", "panel(0)", true);
+  const fromRoster = rosterScroll !== null && (i === 10 || i === 2);
   $("sheet").innerHTML =
     '<h3 class="row">' +
+    (fromRoster
+      ? '<button class="backList" onclick="leaveSheet(true)">‹ 返回角色列表</button>'
+      : "") +
     titles[i] +
     (i === 4
       ? " · " + jobs[bookJob]
       : [2, 6, 7, 9, 10].includes(i)
         ? " · #" + viewed.id + (player !== viewed ? " 备用" : "")
         : "") +
-    '<button onclick="closePanel()">✕</button></h3>' +
+    '<button onclick="leaveSheet()">✕</button></h3>' +
     t;
   $("shade").hidden = false;
   $("sheet").scrollTop = scroll;
@@ -3899,6 +3954,7 @@ function draw(t) {
 }
 function resume(seconds) {
   if (seconds < 30) return;
+  if ($("decision").open) $("decision").close("cancel");
   let n = s.kills,
     g = s.gold,
     l = s.level;

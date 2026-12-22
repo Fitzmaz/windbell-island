@@ -440,6 +440,17 @@ function readSave(text) {
   if (format !== "windbell-v3") migrateCharacters(v);
   return v;
 }
+function ask(title, message, accept) {
+  const dialog = $("decision");
+  $("decisionTitle").textContent = title;
+  $("decisionText").textContent = message;
+  $("acceptDecision").textContent = accept;
+  dialog.returnValue = "";
+  return new Promise((resolve) => {
+    dialog.onclose = () => resolve(dialog.returnValue === "ok");
+    dialog.showModal();
+  });
+}
 async function importSave(input) {
   const file = input.files[0];
   input.value = "";
@@ -453,7 +464,8 @@ async function importSave(input) {
   }
   const restored = activeCharacter(next);
   if (
-    !confirm(
+    !(await ask(
+      "导入存档",
       "导入 " +
         roleName(restored) +
         " · " +
@@ -465,8 +477,9 @@ async function importSave(input) {
         next.bag.length +
         " 件\n保存于 " +
         new Date(next.time).toLocaleString() +
-        "\n\n将覆盖本机当前进度，建议先导出备份。确认导入？",
-    )
+        "\n\n将覆盖本机当前进度，建议先导出备份。",
+      "确认导入",
+    ))
   )
     return;
   next.time = Date.now();
@@ -889,7 +902,14 @@ function bagAction(index, wearNow) {
   if (wearNow) equip();
   else panel(6);
 }
+let rosterScroll = null;
+async function leaveSheet(back = false) {
+  if (page === 2 && draftChanged() && !(await discardDraft())) return;
+  if (back) panel(0);
+  else closePanel();
+}
 function closePanel() {
+  rosterScroll = null;
   stopRepeat();
   finishCraft();
   pickerScroll = null;
@@ -903,9 +923,10 @@ function closePanel() {
   hud();
 }
 $("shade").onclick = (e) => {
-  if (e.target === $("shade")) closePanel();
+  if (e.target === $("shade")) leaveSheet();
 };
 function manage(id, i) {
+  rosterScroll = $("sheet").scrollTop;
   viewed = s.characters.find((r) => r.id === id);
   bookJob = viewed.job;
   panel(i);
@@ -931,12 +952,13 @@ function switchCharacter(id) {
   aim();
   panel(0);
 }
-function removeCharacter(id) {
+async function removeCharacter(id) {
   const r = s.characters.find((r) => r.id === id);
   if (!r || s.characters.length === 1) return;
   const next = s.characters.find((other) => other !== r);
   if (
-    !confirm(
+    !(await ask(
+      "删除角色",
       "删除 " +
         roleName(r) +
         " #" +
@@ -945,7 +967,8 @@ function removeCharacter(id) {
         (player === r
           ? "将改由 " + roleName(next) + " #" + next.id + " 出战。"
           : ""),
-    )
+      "确认删除",
+    ))
   )
     return;
   for (const item of Object.values(r.wear)) {
@@ -955,16 +978,6 @@ function removeCharacter(id) {
   s.characters = s.characters.filter((other) => other !== r);
   if (player === r) switchCharacter(next.id);
   else panel(0);
-}
-function setBranch(index, id = player.id) {
-  if (s.level < 30) return;
-  const r = s.characters.find((r) => r.id === id);
-  const plan = structuredClone(initialPlan(r, index));
-  plan.configured = true;
-  r.trees[index + 1] = plan;
-  r.branch = index;
-  if (r === player) refreshSkills();
-  panel(0);
 }
 function roster() {
   return (
@@ -993,20 +1006,6 @@ function roster() {
               ? '<b class="online">出战中</b>'
               : btn("切换出战", "switchCharacter(" + r.id + ")"),
           ) +
-          (s.level >= 30
-            ? '<div class="branchTabs">' +
-              branches[r.job]
-                .map((name, b) =>
-                  btn(
-                    name,
-                    "setBranch(" + b + "," + r.id + ")",
-                    r.branch !== b,
-                    r.branch === b,
-                  ),
-                )
-                .join("") +
-              "</div>"
-            : "") +
           '<div class="memberActions">' +
           btn("装备", "manage(" + r.id + ",10)", true) +
           btn("技能", "manage(" + r.id + ",2)", true) +
@@ -1021,7 +1020,7 @@ function roster() {
       })
       .join("") +
     "<small>装备和技能按角色保存。" +
-    (s.level < 30 ? "Lv.30 开放二转。" : "点击分支名称可切换二转。") +
+    (s.level < 30 ? "Lv.30 开放二转。" : "在技能页选择二转分支。") +
     "</small>"
   );
 }
@@ -1351,6 +1350,8 @@ function panel(i) {
     finishCraft();
   }
   if (i === 8 || i === 0) {
+    if (i === 0 && rosterScroll !== null) scroll = rosterScroll;
+    rosterScroll = null;
     viewed = player;
     bookJob = player.job;
   }
@@ -1644,16 +1645,19 @@ function panel(i) {
         btn("返回", "panel(6)", true);
   }
   if (i === 8) t = card(report) + btn("收下", "closePanel()");
-  if (i === 10 || i === 2) t += btn("返回角色", "panel(0)", true);
+  const fromRoster = rosterScroll !== null && (i === 10 || i === 2);
   $("sheet").innerHTML =
     '<h3 class="row">' +
+    (fromRoster
+      ? '<button class="backList" onclick="leaveSheet(true)">‹ 返回角色列表</button>'
+      : "") +
     titles[i] +
     (i === 4
       ? " · " + jobs[bookJob]
       : [2, 6, 7, 9, 10].includes(i)
         ? " · #" + viewed.id + (player !== viewed ? " 备用" : "")
         : "") +
-    '<button onclick="closePanel()">✕</button></h3>' +
+    '<button onclick="leaveSheet()">✕</button></h3>' +
     t;
   $("shade").hidden = false;
   $("sheet").scrollTop = scroll;
@@ -1792,6 +1796,7 @@ function draw(t) {
 }
 function resume(seconds) {
   if (seconds < 30) return;
+  if ($("decision").open) $("decision").close("cancel");
   let n = s.kills,
     g = s.gold,
     l = s.level;

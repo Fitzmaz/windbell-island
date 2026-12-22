@@ -112,7 +112,15 @@ async function run() {
     await click("角色");
     const member = (n, label) =>
       p.locator(".member").nth(n).getByText(label, { exact: true }).click();
-    await p.getByRole("button", { name: /元素术士/ }).click();
+    assert.equal(await p.locator(".member .branchTabs").count(), 0);
+    await member(1, "技能");
+    await click("元素术士");
+    await click("确认二转");
+    await click("‹ 返回角色列表");
+    assert.equal(
+      await p.locator(".member").nth(1).locator(".identity b").innerText(),
+      "元素术士",
+    );
     assert.deepEqual(
       await p.evaluate(() => [
         player.job,
@@ -134,7 +142,7 @@ async function run() {
       await p.evaluate(() => [player.wear[0].base, s.bag.length]),
       [22, 100],
     );
-    await click("返回角色");
+    await click("‹ 返回角色列表");
     await member(1, "装备");
     await p.locator(".gear-grid button").nth(0).click();
     await click("穿戴");
@@ -168,7 +176,7 @@ async function run() {
     );
     await click("返回");
     await click("返回");
-    await click("返回角色");
+    await click("‹ 返回角色列表");
     await member(1, "切换出战");
     await p.reload();
     assert.deepEqual(
@@ -215,13 +223,16 @@ async function run() {
       const before = gearScore(s.characters[0]);
       check(gearScore(s.characters[2]) === 0, "空配装评分");
       s.bag = [];
-      setBranch(1);
+      startDraft(1);
+      applyDraft(true);
       const attack = stat.atk;
       put(item(9, "输出"));
       check(stat.atk === attack + 9, "宝珠输出");
-      setBranch(0);
+      startDraft(0);
+      applyDraft(true);
       check(stat.atk === attack + 9, "未配点时不叠加旧分支倍率");
-      setBranch(1);
+      startDraft(1);
+      applyDraft(true);
       put(item(9, "治疗"));
       check(stat.a[16] === 8 && stat.atk === attack + 1, "圣典治疗");
       put(item(7, null, -1));
@@ -499,12 +510,12 @@ async function run() {
       document.getElementById("toast").innerText.includes("无效"),
     );
     assert.equal(await p.evaluate(() => s.gold), 123456);
-    const dialog = p.waitForEvent("dialog").then((d) => d.dismiss());
+    const cancelDialog = () => p.locator("#decision").getByText("取消").click();
     await input.setInputFiles(path);
-    await dialog;
+    await cancelDialog();
     assert.equal(await p.evaluate(() => s.gold), 123456);
-    p.once("dialog", (d) => d.accept());
-    await Promise.all([p.waitForEvent("load"), input.setInputFiles(path)]);
+    await input.setInputFiles(path);
+    await Promise.all([p.waitForEvent("load"), click("确认导入")]);
     assert.deepEqual(
       await p.evaluate(() => [
         s.gold,
@@ -574,7 +585,8 @@ async function run() {
       for (let j = 0; j < 3; j++)
         for (let b = 0; b < 2; b++) {
           switchCharacter(j + 1);
-          setBranch(b);
+          startDraft(b);
+          applyDraft(true);
           s.characters[j].trees[b + 1] = recommended(60, b);
           const plan = currentBuild();
           check(remaining(plan, 60).join() === "0,0", "点数上限");
@@ -611,7 +623,8 @@ async function run() {
           for (let i = 0; i < 8; i++) tick(Date.now() + i * 1000);
         }
       switchCharacter(0 + 1);
-      setBranch(0);
+      startDraft(0);
+      applyDraft(true);
       closePanel();
       return failures;
     });
@@ -626,10 +639,14 @@ async function run() {
     assert.equal(await p.evaluate(() => currentBuild().points[7]), 0);
     await click("推荐");
     await click("确认加点");
+    assert.equal(await p.locator(".backList").count(), 0);
     await click("盾卫骑士");
     assert.equal(await p.evaluate(() => player.branch), 0);
     await click("重置");
-    await click("确认加点");
+    await click("保存方案");
+    assert.equal(await p.evaluate(() => player.branch), 0);
+    await click("切换分支");
+    assert.equal(await p.evaluate(() => player.branch), 1);
     await p.reload();
     assert.deepEqual(
       await p.evaluate(() => [
@@ -641,7 +658,8 @@ async function run() {
     );
     await p.evaluate(() => {
       s.characters[0].trees[0] = recommended(29, -1);
-      setBranch(1);
+      startDraft(1);
+      applyDraft(true);
       closePanel();
     });
     assert.equal(await p.evaluate(() => currentBuild().points[1]), 0);
@@ -661,7 +679,8 @@ async function run() {
     await click("取消");
     assert.equal(await p.evaluate(() => draft.points[0]), 0);
     await p.evaluate(() => {
-      setBranch(0);
+      startDraft(0);
+      applyDraft(true);
       closePanel();
       panel(2);
     });
@@ -679,11 +698,20 @@ async function run() {
     assert.equal(await p.evaluate(() => page), 3);
     await click("✕");
     await click("角色");
+    await click("✕");
+    await click("装备");
+    assert.equal(await p.locator(".backList").count(), 0);
+    await click("✕");
+    await click("角色");
     await click("＋ 新增角色");
     await p.locator(".createRole").first().click();
     assert.equal(await p.locator(".member").count(), 4);
-    await member(3, "狂刃战士");
+    const scrollBefore = await p
+      .locator("#sheet")
+      .evaluate((el) => el.scrollTop);
     await member(3, "技能");
+    await click("狂刃战士");
+    await click("确认二转");
     assert.equal(await p.locator(".profession").count(), 0);
     assert.deepEqual(
       await p.evaluate(() => [
@@ -695,13 +723,22 @@ async function run() {
       [60, 1, 30, 0],
     );
     await click("＋");
+    await click("‹ 返回角色列表");
+    if (process.env.CONFIRM_PREVIEW)
+      await p.screenshot({ path: process.env.CONFIRM_PREVIEW });
+    await cancelDialog();
+    assert.equal(await p.evaluate(() => draft.points[0]), 1);
     await click("确认加点");
-    await click("返回角色");
+    await click("‹ 返回角色列表");
+    assert.equal(
+      await p.locator("#sheet").evaluate((el) => el.scrollTop),
+      scrollBefore,
+    );
     await member(3, "装备");
     assert.equal(await p.locator(".profession").count(), 0);
     await p.locator('[data-part="0"]').click();
     await click("穿戴");
-    await click("返回角色");
+    await click("‹ 返回角色列表");
     await member(3, "切换出战");
     await p.reload();
     assert.deepEqual(
@@ -716,12 +753,13 @@ async function run() {
       [4, "单手", 1, 0, 30, "双手"],
     );
     await click("角色");
-    p.once("dialog", (d) => d.dismiss());
     await member(3, "删除");
+    await cancelDialog();
     assert.equal(await p.locator(".member").count(), 4);
     for (const n of [3, 2, 1]) {
-      p.once("dialog", (d) => d.accept());
       await member(n, "删除");
+      await click("确认删除");
+      await p.locator(".member").nth(n).waitFor({ state: "detached" });
       assert.equal(await p.locator(".member").count(), n);
     }
     assert.ok(await p.getByText("删除", { exact: true }).isDisabled());

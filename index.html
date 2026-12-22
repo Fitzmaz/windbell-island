@@ -86,6 +86,7 @@
     .coin,
     .slot,
     .location,
+    dialog,
     article,
     .action {
       background: #253047;
@@ -403,14 +404,31 @@
       border-radius: 6px;
       font-size: 3.5cqw;
     }
-    .member .branchTabs {
-      margin-top: 1.5cqw;
+    dialog {
+      width: 86cqw;
+      padding: 4cqw;
+      color: inherit;
+      font: inherit;
+      font-size: 3.6cqw;
+      line-height: 1.65;
     }
-    .member .branchTabs button:disabled {
-      opacity: 1;
-      background: #4a3d31;
-      color: #ffda85;
-      box-shadow: inset 0 0 0 1px #d99e53;
+    dialog::backdrop {
+      background: #091428ac;
+    }
+    dialog p {
+      white-space: pre-line;
+      margin: 2cqw 0 4cqw;
+    }
+    dialog b {
+      color: #ffdf8c;
+      font-size: 4.6cqw;
+    }
+    h3 .backList {
+      width: auto;
+      font-size: 3.3cqw;
+      color: #b7defe;
+      margin-right: auto;
+      min-height: 9cqw;
     }
     .member.deployed {
       border-color: #ffc262;
@@ -597,6 +615,20 @@
       <nav id="nav"></nav>
     </footer>
     <div id="shade" hidden><article id="sheet"></article></div>
+    <dialog
+      id="decision"
+      aria-labelledby="decisionTitle"
+      aria-describedby="decisionText"
+    >
+      <form method="dialog">
+        <b id="decisionTitle"></b>
+        <p id="decisionText"></p>
+        <div class="branchTabs">
+          <button class="action blue" value="cancel" autofocus>取消</button
+          ><button class="action" value="ok" id="acceptDecision"></button>
+        </div>
+      </form>
+    </dialog>
     <div id="toast"></div>
   </main>
   <script src="art.js"></script>
