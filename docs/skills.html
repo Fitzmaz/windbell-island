@@ -1,0 +1,726 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>风铃岛 · 职业技能试验场</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      background: #0f1929;
+      color: #f1f6fc;
+      font:
+        15px/1.65 system-ui,
+        sans-serif;
+    }
+    main {
+      width: min(1040px, 100%);
+      margin: auto;
+      padding: 28px 18px;
+    }
+    header,
+    .row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+    }
+    h1,
+    h2,
+    p {
+      margin: 0;
+    }
+    h1 {
+      font-size: clamp(21px, 4vw, 30px);
+    }
+    h2 {
+      font-size: 21px;
+    }
+    small,
+    p,
+    footer {
+      color: #b2c6db;
+    }
+    b,
+    em {
+      color: #ffe18c;
+      font-style: normal;
+    }
+    nav {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 6px;
+      margin: 12px 0;
+    }
+    button,
+    select {
+      font: inherit;
+      font-weight: 600;
+      color: #cae0f8;
+      background: #23344b;
+      border: 1px solid #425573;
+      border-radius: 9px;
+      padding: 10px 4px;
+      cursor: pointer;
+    }
+    button:hover,
+    select:hover {
+      border-color: #86ddcd;
+    }
+    button[aria-pressed="true"] {
+      color: #102b36;
+      background: #7fe7d2;
+      border-color: #7fe7d2;
+    }
+    section {
+      display: grid;
+      grid-template-columns: 1.25fr 1fr;
+      gap: 18px;
+    }
+    article,
+    aside {
+      background: #18273b;
+      border: 1px solid #314761;
+      border-radius: 16px;
+      padding: 16px;
+      min-width: 0;
+    }
+    select {
+      padding: 6px;
+      font-size: 14px;
+      max-width: 62%;
+    }
+    svg {
+      display: block;
+      width: 100%;
+      margin: 14px 0;
+      border-radius: 10px;
+      background: #172f47;
+    }
+    #count {
+      color: #ffe18c;
+      font-size: 20px;
+    }
+    #skills {
+      grid-template-columns: 1fr 1fr;
+    }
+    #skills small {
+      color: inherit;
+      display: block;
+    }
+    .rule {
+      background: #101e30;
+      border-radius: 10px;
+      margin-top: 14px;
+      padding: 12px;
+    }
+    .rule p {
+      margin-top: 5px;
+    }
+    summary {
+      cursor: pointer;
+      color: #8ae2d3;
+    }
+    footer {
+      font-size: 13px;
+      margin-top: 16px;
+    }
+    #results {
+      display: grid;
+      grid-template-columns: repeat(6, 1fr);
+      gap: 5px;
+      margin-top: 10px;
+    }
+    #results button {
+      font-size: 12px;
+    }
+    #results strong {
+      font-size: 18px;
+      display: block;
+    }
+    @media (max-width: 740px) {
+      section {
+        grid-template-columns: 1fr;
+        gap: 10px;
+      }
+      main {
+        padding: 14px 10px;
+      }
+      article,
+      aside {
+        padding: 12px;
+      }
+      nav {
+        margin: 8px 0;
+      }
+      button {
+        padding: 7px 2px;
+        font-size: 14px;
+      }
+      header small {
+        font-size: 11px;
+      }
+      #results button {
+        font-size: 11px;
+      }
+    }
+  </style>
+  <main>
+    <header>
+      <h1>风铃岛 · 职业技能试验场</h1>
+      <small>设计稿 01　/　不读写存档</small>
+    </header>
+    <nav id="jobs"></nav>
+    <nav id="tiers"></nav>
+    <section>
+      <article>
+        <div class="row">
+          <select id="map" aria-label="区域"></select
+          ><strong id="count"></strong>
+        </div>
+        <svg
+          viewBox="0 0 240 148"
+          id="scene"
+          role="img"
+          aria-label="技能覆盖示意图"
+        ></svg>
+        <div class="row">
+          <small
+            >◆ 角色　<span style="color: #ffda70">● 命中</span>　● 未命中</small
+          ><small id="shape"></small>
+        </div>
+        <nav id="skills"></nav>
+        <div class="row">
+          <small>角色站位</small
+          ><input
+            style="width: 62%; accent-color: #7fe7d2"
+            id="pos"
+            aria-label="角色水平位置"
+            type="range"
+            min="10"
+            max="230"
+            value="86"
+          />
+        </div>
+      </article>
+      <aside>
+        <div class="row">
+          <h2 id="title"></h2>
+          <b id="cool"></b>
+        </div>
+        <p id="effect"></p>
+        <div class="rule">
+          <b id="passive"></b>
+          <p id="trigger"></p>
+        </div>
+        <div class="rule">
+          <b>怎么打</b>
+          <p id="play"></p>
+        </div>
+        <div class="rule">
+          <b id="terrain"></b>
+          <p id="tip"></p>
+        </div>
+      </aside>
+    </section>
+    <article style="margin-top: 14px">
+      <div class="row">
+        <b>相同站位 · 各区首波命中数</b><small>点选切换区域</small>
+      </div>
+      <div id="results"></div>
+    </article>
+    <footer>
+      选择技能并拖动站位，比较覆盖变化。每个圆点代表独立目标。只演示满员首波和直接命中，不模拟怪物移动、死亡、追加伤害、被动触发或实际挂机收益。倍率按一次普通攻击计。
+    </footer>
+  </main>
+  <script>
+    const maps = [
+      [
+        "风铃草坡",
+        1,
+        [[38, 121, 167, 208], [49], [187]],
+        "开阔教学区。先用单体点杀，再向右移动，让第一批群攻一次扫到两只。",
+      ],
+      [
+        "落霞林地",
+        10,
+        [[18, 49, 110, 135, 160, 185, 212], [28, 68], [183]],
+        "地面长廊。七只排成一线，试试站在左端穿透，或走入密集处用近身范围技。",
+      ],
+      [
+        "紫晶山谷",
+        20,
+        [
+          [25, 69, 154, 202],
+          [16, 44, 74],
+          [155, 184, 217],
+        ],
+        "双侧高台。上层有六只，适合跨层法术。单层技能要爬梯转场。",
+      ],
+      [
+        "翠叶丘陵",
+        30,
+        [
+          [29, 53, 78, 104, 129, 157, 187, 213],
+          [36, 70],
+          [155, 189],
+        ],
+        "地面两群相接。走进怪群旋斩，或退到边缘用直线攻击。",
+      ],
+      [
+        "霜蓝高地",
+        40,
+        [
+          [22, 70, 173, 218],
+          [14, 39, 65, 88],
+          [151, 176, 201, 226],
+        ],
+        "高台占多数。左右高台之间有空隙，适合左右分兵或跨层落雷。",
+      ],
+      [
+        "绯红秘境",
+        50,
+        [
+          [17, 44, 71, 107, 139, 174, 202, 227],
+          [20, 50, 80],
+          [154, 187, 217],
+        ],
+        "三层混合。前排密集，远端分散。比较短冷却的局部群攻和长冷却的全屏技。",
+      ],
+    ];
+    const skill = (name, cd, kind, range, cap, text) => ({
+      name,
+      cd,
+      kind,
+      range,
+      cap,
+      text,
+    });
+    const tree = [
+      [
+        [
+          "战士",
+          skill(
+            "破甲斩",
+            3,
+            "近身",
+            34,
+            1,
+            "造成 240% 伤害，目标破甲 5 秒，承受你的伤害提高 20%。",
+          ),
+          skill(
+            "回旋刃",
+            6,
+            "环身",
+            48,
+            5,
+            "自身左右各 48，同层每只 155%。每命中一只获得 2% 最大生命的护盾，持续 3 秒。",
+          ),
+          "迎击",
+          "每第三次普攻把同层最近两只向自己拉近 22。首领免疫位移，改为破甲延长 1 秒。",
+          "等第三击聚怪，再转身横扫。打精英先破甲，趁增伤窗口接群攻。",
+        ],
+        [
+          "狂刃战士",
+          skill(
+            "断峰斩",
+            3,
+            "近身",
+            38,
+            1,
+            "替换破甲斩。保留破甲，造成 280%。目标生命低于 35% 时提高到 420%。",
+          ),
+          skill(
+            "裂地突进",
+            6,
+            "突进",
+            125,
+            7,
+            "替换回旋刃。向前冲至最远命中点，沿途每只 200%。失去原有护盾。",
+          ),
+          "余势",
+          "突进一次击杀至少两只，下次断峰斩不进入冷却。每 8 秒最多触发一次。",
+          "双手剑偏输出。先穿过一排小怪，落在精英身旁，接两次单体斩击。",
+        ],
+        [
+          "盾卫骑士",
+          skill(
+            "震盾击",
+            4,
+            "近身",
+            34,
+            1,
+            "替换破甲斩。造成 220%，保留破甲。4 秒内下一次受击减伤 60%，随后对攻击者反击 160%。",
+          ),
+          skill(
+            "守阵回旋",
+            6,
+            "环身",
+            62,
+            7,
+            "强化回旋刃。每只 155%，每只提供 3% 最大生命的护盾，持续 3 秒。",
+          ),
+          "坚壁",
+          "护盾存在时每秒反震一次，近身 34 内最多 3 只各受 60%。装备盾牌时护盾持续时间再加 1 秒。",
+          "单手剑配盾。留震盾击挡首领重击，反震靠护盾持续，优先站在两群怪之间。",
+        ],
+      ],
+      [
+        [
+          "法师",
+          skill(
+            "星火印",
+            3,
+            "锁定",
+            145,
+            1,
+            "造成 230%，留下星印 6 秒。重复施加刷新时间。",
+          ),
+          skill(
+            "霜星扩散",
+            7,
+            "星环",
+            86,
+            6,
+            "以自身为圆心跨层命中，每只 145%。减速 40%，持续 3 秒。",
+          ),
+          "星印共鸣",
+          "群攻击中带星印的目标时消耗印记，额外造成 180%，并使群攻剩余冷却缩短 1 秒，每次施法限一次。",
+          "先标精英，靠近高台下方再扩散。星印能让群攻在单挑时也值得释放。",
+        ],
+        [
+          "元素术士",
+          skill(
+            "雷火印",
+            3,
+            "锁定",
+            170,
+            1,
+            "强化星火印。造成 270%，保留星印。每次引爆星印额外获得一层电荷。",
+          ),
+          skill(
+            "天穹落雷",
+            15,
+            "全屏",
+            240,
+            14,
+            "替换霜星扩散。全屏各受 170%，不再减速。消耗至多三层电荷，每层提升 25 个百分点。",
+          ),
+          "蓄雷",
+          "每次雷火印命中获得一层电荷，上限三层。落雷先消耗，再结算本次共鸣获得的电荷。",
+          "输出宝珠配合远程点杀。怪多时立即落雷，怪少时留给下一波，打首领尽量攒满三层。",
+        ],
+        [
+          "星灵术士",
+          skill(
+            "引星术",
+            3,
+            "锁定",
+            145,
+            1,
+            "强化星火印。造成 240%，保留星印。命中后星灵再攻击同一目标一次，造成 70%。",
+          ),
+          skill(
+            "双星结界",
+            8,
+            "双星",
+            47,
+            8,
+            "替换霜星扩散。在脚下和最密集的另一平台各放一枚星核。各自半径 47，命中时 105%，两秒后再结算 105%。",
+          ),
+          "回响",
+          "第二次脉冲命中至少一只时恢复 5% 最大生命。装备治疗圣典时额外恢复 3%。每次结界限一次。",
+          "治疗圣典适合越级。先给精英挂印，再让两处结界覆盖上下两群怪。怪离开结界会躲开第二跳。",
+        ],
+      ],
+      [
+        [
+          "弓手",
+          skill(
+            "定弦箭",
+            3,
+            "锁定",
+            200,
+            1,
+            "造成 230%，标记猎物 6 秒。后续普攻优先锁定它。",
+          ),
+          skill(
+            "贯风箭",
+            5,
+            "直线",
+            185,
+            6,
+            "向前贯穿同层目标，每只 145%。第一只不阻挡箭矢。",
+          ),
+          "远瞄",
+          "与目标水平距离至少 80 时伤害提高 20%。贯风箭命中标记目标，额外造成 120% 并消耗标记。",
+          "站在长平台一端，标记最远的精英，再沿整排列射。靠近目标会损失远瞄加成。",
+        ],
+        [
+          "逐风射手",
+          skill(
+            "追风连射",
+            3,
+            "锁定",
+            220,
+            1,
+            "替换定弦箭。对同一目标连射三箭，每箭 105%，末箭标记。目标提前死亡则停射。",
+          ),
+          skill(
+            "折返风矢",
+            6,
+            "直线",
+            230,
+            8,
+            "强化贯风箭。去程每只 140%，返回时每只 85%。同一目标两程最多各命中一次。",
+          ),
+          "顺风",
+          "回程穿过至少三只时，下一次追风连射追加一箭。每次施法只获得一次，不叠加。",
+          "长直线可同时打出两段。对单时先连射再穿透，标记增伤只结算一次。",
+        ],
+        [
+          "驯兽猎人",
+          skill(
+            "合猎令",
+            4,
+            "锁定",
+            200,
+            1,
+            "强化定弦箭。箭矢造成 220% 并标记，伙伴扑向目标追加 130%，随后返回原平台。",
+          ),
+          skill(
+            "分路围猎",
+            7,
+            "分路",
+            190,
+            8,
+            "替换贯风箭。角色向前射穿至多 4 只，每只 140%。伙伴在怪最多的另一层扫过至多 4 只，每只 155%。",
+          ),
+          "并肩",
+          "伙伴每 2 秒攻击其所在层最近一只，造成 65%。没有其他层目标时，改为协攻当前猎物。",
+          "角色守长平台，伙伴守高台。面对单个首领时，围猎的伙伴段改为对首领追加一次 155%。",
+        ],
+      ],
+    ];
+    const $ = (id) => document.getElementById(id);
+    const heights = [120, 71, 42];
+    let job = 0,
+      tier = 0,
+      mode = 1;
+    const rangeColor = "#69e8df";
+    function coverage(zone, skill, x) {
+      const points = maps[zone][2].flatMap((xs, lane) =>
+        xs.map((px) => ({ x: px, y: heights[lane], lane })),
+      );
+      const near = (p, a = x, b = 120) => Math.hypot(p.x - a, p.y - b);
+      const direction = x <= 120 ? 1 : -1;
+      const forward = (p) => (p.x - x) * direction;
+      const hits = new Set();
+      let area = "";
+      const { kind, range: r, cap } = skill;
+      function circle(a, b, radius) {
+        area +=
+          '<circle cx="' +
+          a +
+          '" cy="' +
+          b +
+          '" r="' +
+          radius +
+          '" fill-opacity=".14" stroke-dasharray="3 2"/>';
+      }
+      function band(a, b, width) {
+        area +=
+          '<rect x="' +
+          Math.min(a, a + width) +
+          '" y="' +
+          (b - 10) +
+          '" width="' +
+          Math.abs(width) +
+          '" height="20" rx="3" fill-opacity=".22"/>';
+      }
+      const floor = points.filter((p) => !p.lane);
+      const top = points.filter((p) => p.lane);
+      switch (kind) {
+        case "锁定":
+        case "近身": {
+          const target = (kind === "锁定" ? points : floor)
+            .filter((p) => near(p) <= r)
+            .sort((a, b) => near(a) - near(b))[0];
+          if (kind === "锁定") circle(x, 120, r);
+          else band(x - r, 120, r * 2);
+          if (target) {
+            hits.add(target);
+            area +=
+              '<path d="M' +
+              x +
+              " 120 L" +
+              target.x +
+              " " +
+              target.y +
+              '" stroke-width="2"/>';
+          }
+          break;
+        }
+        case "全屏":
+          area =
+            '<rect x="2" y="2" width="236" height="144" rx="5" fill-opacity=".14"/>';
+          points.slice(0, cap).forEach((p) => hits.add(p));
+          break;
+        case "环身":
+        case "星环":
+        case "双星": {
+          const centers = [{ x, y: 120 }];
+          if (kind === "环身") band(x - r, 120, r * 2);
+          else circle(x, 120, r);
+          if (kind === "双星") {
+            const count = (p) =>
+              top.filter((t) => near(t, p.x, p.y) <= r).length;
+            const anchor = top.sort(
+              (a, b) => count(b) - count(a) || near(a) - near(b),
+            )[0];
+            centers.push(anchor);
+            circle(anchor.x, anchor.y, r);
+          }
+          const dist = (p) =>
+            Math.min(...centers.map((a) => near(p, a.x, a.y)));
+          (kind === "环身" ? floor : points)
+            .filter((p) => dist(p) <= r)
+            .sort((a, b) => dist(a) - dist(b))
+            .slice(0, cap)
+            .forEach((p) => hits.add(p));
+          break;
+        }
+        default: {
+          const end = Math.max(0, Math.min(240, x + direction * r));
+          band(x, 120, end - x);
+          floor
+            .filter((p) => forward(p) >= 0 && forward(p) <= r)
+            .sort((a, b) => forward(a) - forward(b))
+            .slice(0, kind === "分路" ? 4 : cap)
+            .forEach((p) => hits.add(p));
+          if (kind === "分路") {
+            const left = top.filter((p) => p.lane === 1),
+              right = top.filter((p) => p.lane === 2);
+            const lane = left.length >= right.length ? 1 : 2;
+            band(lane === 1 ? 0 : 141, heights[lane], lane === 1 ? 96 : 99);
+            (lane === 1 ? left : right).slice(0, 4).forEach((p) => hits.add(p));
+          }
+        }
+      }
+      return { points, hits, area };
+    }
+    function tabs(id, names, active, select) {
+      $(id).replaceChildren(
+        ...names.map((name, i) => {
+          const b = document.createElement("button");
+          b.innerHTML = name;
+          b.setAttribute("aria-pressed", active === i);
+          b.onclick = () => {
+            select(i);
+            render();
+          };
+          return b;
+        }),
+      );
+    }
+    function render() {
+      const zone = Number($("map").value),
+        x = Number($("pos").value);
+      const [name, solo, group, passive, trigger, play] = tree[job][tier];
+      const skill = mode ? group : solo;
+      tabs("jobs", ["战士", "法师", "弓手"], job, (i) => (job = i));
+      tabs(
+        "tiers",
+        ["一转 · Lv.10", ...tree[job].slice(1).map((t) => t[0])],
+        tier,
+        (i) => (tier = i),
+      );
+      tabs(
+        "skills",
+        ["<small>单体</small>" + solo.name, "<small>群体</small>" + group.name],
+        mode,
+        (i) => (mode = i),
+      );
+      const results = maps.map((m, i) => coverage(i, skill, x));
+      const { points, hits, area } = results[zone];
+      $("count").textContent = "命中 " + hits.size + " / " + points.length;
+      $("shape").textContent = skill.kind + " · 上限 " + skill.cap;
+      $("title").textContent = skill.name;
+      $("cool").textContent = skill.cd + " 秒冷却";
+      $("effect").textContent = skill.text;
+      $("passive").textContent = "被动 · " + passive;
+      $("trigger").textContent =
+        trigger + (tier ? " 另保留一转被动「" + tree[job][0][3] + "」。" : "");
+      $("play").textContent = play;
+      $("terrain").textContent = maps[zone][0] + " · Lv." + maps[zone][1];
+      $("tip").textContent = maps[zone][3];
+      tabs(
+        "results",
+        maps.map(
+          (m, i) =>
+            "Lv." +
+            m[1] +
+            "<strong>" +
+            results[i].hits.size +
+            "/" +
+            results[i].points.length +
+            "</strong>",
+        ),
+        zone,
+        (i) => ($("map").value = i),
+      );
+      $("scene").innerHTML =
+        '<defs><pattern id="grid" width="12" height="12" patternUnits="userSpaceOnUse"><path d="M0 12V0H12" fill="none" stroke="#34516a" stroke-width=".5"/></pattern></defs><rect width="240" height="148" fill="url(#grid)"/>' +
+        [0, 1, 2]
+          .map(
+            (i) =>
+              '<rect x="' +
+              [0, 0, 141][i] +
+              '" y="' +
+              (heights[i] + 7) +
+              '" width="' +
+              [240, 96, 99][i] +
+              '" height="7" fill="#496377"/><rect x="' +
+              [0, 0, 141][i] +
+              '" y="' +
+              (heights[i] + 7) +
+              '" width="' +
+              [240, 96, 99][i] +
+              '" height="2" fill="#9fcabd"/>',
+          )
+          .join("") +
+        '<g fill="' +
+        rangeColor +
+        '" stroke="' +
+        rangeColor +
+        '">' +
+        area +
+        "</g>" +
+        points
+          .map(
+            (p) =>
+              '<g transform="translate(' +
+              p.x +
+              " " +
+              p.y +
+              ')"><circle r="6" fill="' +
+              (hits.has(p) ? "#ffcf64" : "#b1c4d8") +
+              '" stroke="#13263a"/><path d="M-2 -1v2 M2 -1v2" stroke="#162537" stroke-width="1.5"/></g>',
+          )
+          .join("") +
+        '<g transform="translate(' +
+        x +
+        ' 120)"><path d="M0 -7V5" stroke="white" stroke-dasharray="2 1"/><path d="M0 -23L7 -16 0 -9 -7 -16Z" fill="#ff8376" stroke="#fff"/><path d="M0 -16h' +
+        (x <= 120 ? "12l-4 -3" : "-12l4 -3") +
+        '" stroke="white" fill="none" stroke-width="1.5"/></g>';
+    }
+    maps.forEach(([name, level], i) =>
+      $("map").add(new Option("Lv." + level + " " + name, i)),
+    );
+    $("map").value = 1;
+    $("map").onchange = $("pos").oninput = render;
+    render();
+  </script>
+</html>
