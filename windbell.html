@@ -1225,6 +1225,131 @@ function save() {
   s.time = Date.now();
   localStorage.setItem(key, JSON.stringify(s));
 }
+function exportSave() {
+  const time = Date.now();
+  const file = new Blob(
+    [JSON.stringify({ format: "windbell-v1", state: { ...s, time } })],
+    { type: "application/json" },
+  );
+  const url = URL.createObjectURL(file);
+  const link = document.createElement("a");
+  link.download =
+    "windbell-Lv" +
+    s.level +
+    "-" +
+    new Date(time).toISOString().replace(/[:.]/g, "-") +
+    ".json";
+  link.href = url;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+}
+function readSave(text) {
+  const { format, state: v } = JSON.parse(text);
+  const int = (n, min = 0, max = Number.MAX_SAFE_INTEGER) =>
+    Number.isSafeInteger(n) && n >= min && n <= max;
+  const record = (x) =>
+    x !== null && typeof x === "object" && !Array.isArray(x);
+  const list = (x, n, check) =>
+    Array.isArray(x) &&
+    (n === null || x.length === n) &&
+    x.every((item) => check(item));
+  function gear(o) {
+    return (
+      record(o) &&
+      int(o.id, 0, catalog.length - 1) &&
+      int(o.q, 0, 4) &&
+      int(o.a, 0, aff.length - 1) &&
+      int(o.v, 1, 1000) &&
+      int(o.base, 1, 10000) &&
+      int(o.used, 0, limit(def(o).p)) &&
+      int(o.plus, 0, o.used) &&
+      int(o.bonus, 0, o.plus * 6) &&
+      (o.lock === undefined || typeof o.lock === "boolean")
+    );
+  }
+  function outfit(w, j) {
+    return (
+      record(w) &&
+      Object.entries(w).every(
+        ([p, o]) =>
+          gear(o) &&
+          String(def(o).p) === p &&
+          (def(o).job < 0 || def(o).job === j) &&
+          levels[def(o).z] <= v.level,
+      ) &&
+      (!w[9] || j === 1 || (j === 0 && w[0] && def(w[0]).kind === "单手"))
+    );
+  }
+  if (
+    format !== "windbell-v1" ||
+    !record(v) ||
+    v.gearVersion !== 2 ||
+    !int(v.time, 1, 8640000000000000) ||
+    !int(v.level, 1, 60) ||
+    !int(v.job, 0, 2) ||
+    !int(v.zone, 0, zones.length - 1) ||
+    ![v.exp, v.gold, v.hp, v.ore, v.kills, v.sp].every((x) => int(x)) ||
+    !int(v.filter, 0, 3) ||
+    !int(v.keepCount, 1, 10) ||
+    typeof v.auto !== "boolean" ||
+    typeof v.hat !== "boolean" ||
+    !list(v.jobBranches, 3, (x) => int(x, -1, 1)) ||
+    v.branch !== v.jobBranches[v.job] ||
+    !list(v.skills, 8, (x) => int(x, 0, 10)) ||
+    !list(v.scroll, 9, int) ||
+    !list(v.cooldowns, 3, int) ||
+    !list(v.won, null, (x) => int(x, 0, zones.length - 1)) ||
+    !list(v.seen, null, (x) => int(x, 0, catalog.length - 1)) ||
+    !list(v.bag, null, gear) ||
+    !outfit(v.wear, v.job) ||
+    !list(v.jobGear, 3, record) ||
+    !v.jobGear.every(outfit) ||
+    Object.keys(v.jobGear[v.job]).length
+  )
+    throw new Error("invalid save");
+  return v;
+}
+async function importSave(input) {
+  const file = input.files[0];
+  input.value = "";
+  if (!file) return;
+  let next;
+  try {
+    if (file.size > 5 * 1024 * 1024) throw new Error();
+    next = readSave(await file.text());
+  } catch {
+    return toast("存档无效或版本不兼容，未覆盖进度");
+  }
+  if (
+    !confirm(
+      "导入 " +
+        jobs[next.job] +
+        " Lv." +
+        next.level +
+        " · 背包 " +
+        next.bag.length +
+        " 件\n保存于 " +
+        new Date(next.time).toLocaleString() +
+        "\n\n将覆盖本机当前进度，建议先导出备份。确认导入？",
+    )
+  )
+    return;
+  next.time = Date.now();
+  next.cooldowns = next.cooldowns.map((t, i) =>
+    Math.min(t, next.time + durations[i]),
+  );
+  try {
+    localStorage.setItem(key, JSON.stringify(next));
+  } catch {
+    return toast("本机存储空间不足，未覆盖进度");
+  }
+  // The pagehide autosave must also see the restored state.
+  s = next;
+  location.reload();
+}
+
 function protectedGear(item) {
   return item.lock || item.used > 0 || def(item).set;
 }
@@ -2203,6 +2328,16 @@ function panel(i) {
   }
   if (i === 5)
     t =
+      card(
+        "<b>本机存档 · Lv." +
+          s.level +
+          " " +
+          jobs[s.job] +
+          "</b><br>" +
+          btn("导出存档", "exportSave()") +
+          btn("导入存档", "document.getElementById('saveFile').click()", true) +
+          '<input hidden id="saveFile" type="file" accept=".json,application/json" onchange="importSave(this)"><br><small>换设备前导出 JSON 文件。导入会恢复文件中的进度，不补算离线收益。</small>',
+      ) +
       card(
         row(
           "同名装备保留数量",

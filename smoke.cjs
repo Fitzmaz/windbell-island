@@ -447,9 +447,58 @@ async function run() {
     await p.reload();
     assert.equal(await mode.innerText(), "半自动");
     assert.equal(await p.locator(".skill").nth(1).isDisabled(), true);
+    await p.locator("#settings").click();
+    await p.evaluate(() => {
+      s.filter = 0;
+    }); // Remove the synthetic all-drops filter used by the equipment tests.
+    const download = p.waitForEvent("download");
+    await click("导出存档");
+    const path = await (await download).path();
+    const backup = JSON.parse(require("node:fs").readFileSync(path, "utf8"));
+    await p.evaluate(() => {
+      s.gold = 123456;
+      save();
+    });
+
+    await p.evaluate((b) => readSave(JSON.stringify(b)), backup);
+
+    const input = p.locator("#saveFile");
+    await input.setInputFiles({
+      name: "bad.json",
+      mimeType: "application/json",
+      buffer: Buffer.from(
+        JSON.stringify({
+          ...backup,
+          state: { ...backup.state, bag: [{ id: -1 }] },
+        }),
+      ),
+    });
+    await p.waitForFunction(() =>
+      document.getElementById("toast").innerText.includes("无效"),
+    );
+    assert.equal(await p.evaluate(() => s.gold), 123456);
+    const dialog = p.waitForEvent("dialog").then((d) => d.dismiss());
+    await input.setInputFiles(path);
+    await dialog;
+    assert.equal(await p.evaluate(() => s.gold), 123456);
+    p.once("dialog", (d) => d.accept());
+    await Promise.all([p.waitForEvent("load"), input.setInputFiles(path)]);
+    assert.deepEqual(
+      await p.evaluate(() => [
+        s.gold,
+        s.level,
+        s.skills,
+        s.wear,
+        s.jobGear,
+        s.bag,
+      ]),
+      ["gold", "level", "skills", "wear", "jobGear", "bag"].map(
+        (k) => backup.state[k],
+      ),
+    );
     assert.deepEqual(errors, []);
     console.log(
-      "通过：装备、强化、技能、首领、离线收益、存档、等级上限、职业配装、武器互斥、整套评分、后台强化、卷轴迁移、背包保留数量、评分淘汰、筛选、职业图鉴、制作返回、双重评分、自动战斗与冷却动画",
+      "通过：装备、强化、技能、首领、离线收益、存档、等级上限、职业配装、武器互斥、整套评分、后台强化、卷轴迁移、背包保留数量、评分淘汰、筛选、职业图鉴、制作返回、双重评分、自动战斗、冷却动画、存档导入导出与错误文件保护",
     );
   } finally {
     await browser.close();
