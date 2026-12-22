@@ -981,8 +981,13 @@ async function run() {
       const visible = castEffects.includes(ward);
       advanceCombat(999, Date.now() + 999);
       const waiting = victim.hp === hp;
+      // Simulate the frame timestamp preceding the pulse handler by 1 ms.
+      ward.start = performance.now() - 1000;
       advanceCombat(1, Date.now() + 1000);
       const pulse = waiting && victim.hp < hp && ward.pulseAt !== undefined;
+      const pulseTime = ward.start + ward.pulseAt;
+      drawCast(pulseTime - 1);
+      drawCast(pulseTime + 16);
       drawCast(ward.start + ward.duration + 1);
       const ended = !castEffects.includes(ward);
       spawn(true);

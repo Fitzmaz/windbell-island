@@ -689,7 +689,8 @@ function showCast(action, list, centers) {
 function drawTwinWard(effect, time) {
   const age = Math.max(0, time - effect.start);
   const pulseAge = age - (effect.pulseAt ?? 0);
-  const flash = Math.max(0, 1 - pulseAge / 370);
+  // The animation frame timestamp can precede a pulse recorded in that frame.
+  const flash = clamp(1 - pulseAge / 370, 0, 1);
   const open = 1 - Math.pow(1 - Math.min(1, age / 210), 3);
   const radius = effect.action.range * (0.18 + 0.82 * open);
   const fade = clamp((effect.duration - age) / 330, 0, 1);
