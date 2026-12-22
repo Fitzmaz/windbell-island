@@ -36,7 +36,7 @@ function stamp(rows, x, y, p) {
     }),
   );
 }
-function hero(x, y, job = 0, step = 0, gear = 0) {
+function hero(x, y, job = 0, step = 0, gear = 0, offhand = "") {
   c.save();
   c.translate(Math.round(x), Math.round(y));
   let cloth = ["#4778bf", "#9b63ca", "#39ab84"][job];
@@ -100,6 +100,18 @@ function hero(x, y, job = 0, step = 0, gear = 0) {
     oval(13, -17, 4, 4, ink);
     oval(13, -17, 3, 3, "#bd7bff");
     r(12, -19, 2, 2, cream);
+  }
+  if (offhand === "盾牌") {
+    oval(-7, -6, 5, 6, ink);
+    oval(-7, -6, 4, 5, gold);
+    oval(-7, -6, 3, 4, "#3764a2");
+    r(-8, -9, 2, 6, cream);
+    r(-10, -7, 6, 2, cream);
+  } else if (offhand === "输出" || offhand === "治疗") {
+    oval(-10, -7, 4, 4, ink);
+    oval(-10, -7, 3, 3, offhand === "输出" ? "#f26331" : "#36c995");
+    r(-12, -7, 5, 1, cream);
+    if (offhand === "治疗") r(-10, -9, 1, 5, cream);
   }
   if (job === 2) {
     for (let i = -9; i <= 9; i++) r(13 - Math.abs(i) * 0.55, i - 9, 2, 2, gold);

@@ -80,35 +80,48 @@ const pick = (n) => Math.floor(Math.random() * n),
   clamp = (v, a, b) => Math.min(b, Math.max(v, a)),
   fmt = (n) => n.toLocaleString("en-US");
 const catalog = [];
-function add(z, p, name, job = -1, set = false) {
-  catalog.push({ z, p, name, job, set, id: catalog.length });
+const prefixes = ["旅风", "红枫", "月影", "青藤", "寒星", "赤霞"];
+const materials = ["板甲", "布甲", "皮甲"];
+const slotOrder = [0, 9, 1, 2, 3, 4, 5, 6, 7, 8];
+function add(z, p, name, job = -1, set = false, kind = "") {
+  catalog.push({
+    z,
+    p,
+    name: prefixes[z] + name,
+    job,
+    set,
+    kind,
+    id: catalog.length,
+  });
 }
+function armor(z, p, job, set = false) {
+  add(
+    z,
+    p,
+    (set ? "领主" : "") +
+      materials[job] +
+      ["", "盔", "衣", "裤", "手套", "靴"][p],
+    job,
+    set,
+    materials[job],
+  );
+}
+// Preserve the original 99 IDs. Former shared armor IDs represent plate.
 for (let z = 0; z < 6; z++) {
-  let prefix = ["旅风", "红枫", "月影", "青藤", "寒星", "赤霞"][z];
   for (let j = 0; j < 3; j++) {
-    add(z, 0, prefix + ["重剑", "法杖", "长弓"][j], j);
-    add(z, 2, prefix + ["战甲", "法袍", "猎装"][j], j);
+    add(z, 0, ["重剑", "法杖", "长弓"][j], j, false, j === 1 ? "单手" : "双手");
+    armor(z, 2, j);
   }
-  for (let p of [1, 3, 4, 5, 6, 7, 8, 9])
-    add(
-      z,
-      p,
-      prefix +
-        [
-          "",
-          "软帽",
-          "",
-          "长裤",
-          "护腕",
-          "短靴",
-          "斗篷",
-          "吊坠",
-          "指环",
-          "护符",
-        ][p],
-    );
-  if (z % 2)
-    for (let p of [1, 4, 6]) add(z, p, prefix + "领主" + parts[p], -1, true);
+  for (const p of [1, 3, 4, 5]) armor(z, p, 0);
+  add(z, 6, "斗篷", -1, true);
+  add(z, 7, "吊坠");
+  add(z, 8, "指环");
+  add(z, 9, "坚盾", 0, false, "盾牌");
+  if (z % 2) {
+    armor(z, 1, 0, true);
+    armor(z, 4, 0, true);
+    add(z, 6, "领主披风", -1, true);
+  }
   add(
     z,
     8,
@@ -116,6 +129,54 @@ for (let z = 0; z < 6; z++) {
     -1,
     true,
   );
+}
+for (let z = 0; z < 6; z++) {
+  add(z, 0, "短剑", 0, false, "单手");
+  add(z, 9, "奥术宝珠", 1, false, "输出");
+  add(z, 9, "祈愈圣典", 1, false, "治疗");
+  for (const job of [1, 2]) {
+    for (const p of [1, 3, 4, 5]) armor(z, p, job);
+    if (z % 2) for (const p of [1, 4]) armor(z, p, job, true);
+  }
+}
+function migrateGear() {
+  if (s.gearVersion === 2) return;
+  function convert(id) {
+    const d = catalog[id];
+    if (id >= 99 || ![1, 3, 4, 5, 9].includes(d.p)) return id;
+    const job = d.p === 9 && s.job === 2 ? 0 : s.job;
+    return catalog.find(
+      (x) => x.z === d.z && x.p === d.p && d.set === x.set && x.job === job,
+    ).id;
+  }
+  for (const o of [...s.bag, ...Object.values(s.wear)]) o.id = convert(o.id);
+  s.seen = [...new Set(s.seen.map(convert))];
+  // Keep legacy offhands even when the backpack was full.
+  if (s.wear[9] && s.job !== 1) {
+    s.bag.unshift(s.wear[9]);
+    delete s.wear[9];
+  }
+  s.gearVersion = 2;
+}
+migrateGear();
+function gearType(d) {
+  const effect = {
+    盾牌: "盾牌 · 减伤 25%",
+    输出: "输出 · 增加攻击",
+    治疗: "治疗 · 每击回血",
+    双手: "双手 · 占用副手",
+    单手: "单手",
+  }[d.kind];
+  return [jobs[d.job] || "通用", effect || d.kind].filter(Boolean).join(" · ");
+}
+function valueOfGear(o) {
+  const d = def(o),
+    base = o.base + o.bonus;
+  if (d.p === 0 && d.job === 0 && d.kind === "单手")
+    return ["攻击", Math.ceil(base * 0.72)];
+  if (d.kind === "治疗") return ["每击回血", base];
+  if (d.kind === "输出" || [0, 4, 7, 8].includes(d.p)) return ["攻击", base];
+  return ["生命", base * 6];
 }
 const def = (o) => catalog[o.id],
   nameOf = (o) =>
@@ -139,16 +200,18 @@ function make(d, q) {
     bonus: 0,
   };
 }
-function statsFor(wear) {
+function statsFor(wear, job = s.job) {
+  const branch = s.jobBranches[job];
   let a = Array(20).fill(0),
     atk = 8 + s.level * 3,
     hp = 100 + 20 * s.level,
     sets = {};
   for (let o of Object.values(wear)) {
-    let d = def(o),
-      v = o.base + o.bonus;
-    if ([0, 4, 7, 8].includes(d.p)) atk += v;
-    else hp += v * 6;
+    const d = def(o),
+      [type, v] = valueOfGear(o);
+    if (type === "攻击") atk += v;
+    else if (type === "生命") hp += v;
+    else a[16] += v;
     a[o.a] += o.v;
     if (d.set) {
       sets[d.z] = (sets[d.z] || 0) + 1;
@@ -160,16 +223,16 @@ function statsFor(wear) {
     if (count >= 3) a[2] += 10;
   }
   let trained = s.level >= 10,
-    advanced = s.branch >= 0;
-  atk += a[0] + a[10 + s.job] * 2 + s.skills[0] * 2;
+    advanced = branch >= 0;
+  atk += a[0] + a[[10, 12, 11][job]] * 2 + s.skills[0] * 2;
   hp += a[1] * 10 + s.skills[1] * 15;
   if (trained) {
-    if (s.job === 0) hp += 50;
-    else if (s.job === 1) atk += 12;
+    if (job === 0) hp += 50;
+    else if (job === 1) atk += 12;
     else a[2] += 15;
   }
   if (advanced) {
-    if (!s.branch) atk = Math.round(atk * 1.25);
+    if (!branch) atk = Math.round(atk * 1.25);
     else {
       a[7] += 6;
       hp += 160;
@@ -181,7 +244,13 @@ function statsFor(wear) {
   a[5] += s.skills[5] * 2;
   a[9] += s.skills[6] * 2;
   a[7] += s.skills[7];
-  return { a, atk, hp };
+  return {
+    job,
+    a,
+    atk,
+    hp,
+    block: wear[9] && def(wear[9]).kind === "盾牌" ? 0.25 : 0,
+  };
 }
 function recalc() {
   const result = statsFor(s.wear);
@@ -248,7 +317,7 @@ function drop(rare = false) {
       (rare ? d.set : !d.set) &&
       (d.job < 0 || d.job === s.job),
   );
-  if (!pool.length) pool = catalog.filter((d) => d.z === s.zone && d.p === 8);
+
   let n = pick(100);
   collect(
     make(
@@ -352,7 +421,10 @@ function tick(power = 1) {
     reward();
     return;
   }
-  s.hp -= Math.max(1, Math.floor((2 + s.zone * 6) * (boss ? 2 : 1)) - a[19]);
+  s.hp -= Math.max(
+    1,
+    Math.floor((2 + s.zone * 6) * (boss ? 2 : 1) * (1 - stat.block)) - a[19],
+  );
   if (s.hp <= 0) {
     s.hp = stat.hp;
     log("体力耗尽，已返回草坡休息");
@@ -487,7 +559,7 @@ function hud() {
   c.clearRect(0, 0, 30, 30);
   c.save();
   c.scale(1.4, 1.4);
-  hero(10, 24, s.job, 0, hat());
+  hero(10, 24, s.job, 0, hat(), s.wear[9] && def(s.wear[9]).kind);
   c.restore();
   c = ctx;
 }
@@ -534,10 +606,11 @@ const limit = (p) => [7, 5, 7, 7, 5, 5, 5, 3, 3, 5][p],
 const desc = (o) =>
   nameOf(o) +
   "　<small>" +
+  gearType(def(o)) +
+  " · " +
   parts[def(o).p] +
   " · " +
-  ([0, 4, 7, 8].includes(def(o).p) ? "攻击 +" : "生命 +") +
-  (o.base + o.bonus) * ([0, 4, 7, 8].includes(def(o).p) ? 1 : 6) +
+  valueOfGear(o).join(" +") +
   "<br>" +
   aff[o.a] +
   " +" +
@@ -556,12 +629,8 @@ $("shade").onclick = (e) => {
 };
 function choose(job) {
   if (job === s.job) return;
-  for (const [slot, item] of Object.entries(s.wear)) {
-    if (def(item).job < 0) continue;
-    s.jobGear[s.job][slot] = item;
-    delete s.wear[slot];
-  }
-  Object.assign(s.wear, s.jobGear[job]);
+  s.jobGear[s.job] = s.wear;
+  s.wear = s.jobGear[job];
   s.jobGear[job] = {};
   s.job = job;
   s.branch = s.jobBranches[job];
@@ -573,27 +642,50 @@ function setBranch(index) {
   panel(0);
 }
 let activePart = 0;
+function offhandReason() {
+  if (s.job === 2) return "长弓占用双手";
+  if (s.job === 0 && (!s.wear[0] || def(s.wear[0]).kind === "双手"))
+    return "先装备单手剑";
+  return "";
+}
+function removesOffhand(item) {
+  return (
+    s.wear[9] &&
+    def(item).p === 0 &&
+    (def(item).kind === "双手" || (item === s.wear[0] && s.job === 0))
+  );
+}
 function canWear(o) {
   const d = def(o);
-  return (d.job < 0 || d.job === s.job) && levels[d.z] <= s.level;
+  return (
+    (d.job < 0 || d.job === s.job) &&
+    levels[d.z] <= s.level &&
+    (d.p !== 9 || !offhandReason())
+  );
 }
 // One ranking for general play. Damage is weighted above sustain and farming.
-function rating({ atk, hp, a }) {
+function rating({ job, atk, hp, a, block }) {
   const damage =
-    (atk + a[15] + (s.job === 1 && s.level >= 10 ? 5 : 0)) *
+    (atk + a[15] + (job === 1 && s.level >= 10 ? 5 : 0)) *
     (1 + Math.min(1, (8 + a[2]) / 100) * (0.6 + a[14] / 100)) *
     (1 + Math.min(1, a[9] / 100)) *
     (1 + (a[6] + a[17]) / 500);
-  const sustain = hp / 12 + a[7] * 2 + a[16] + a[19];
+  const sustain = hp / (12 * (1 - block)) + a[7] * 2 + a[16] + a[19];
   const farming = (a[3] + a[4] + a[8] + a[13] + a[18]) / 4 + a[5];
   return Math.round(10 * (damage + sustain + farming));
+}
+function gearScore(job) {
+  const wear = job === s.job ? s.wear : s.jobGear[job];
+  return rating(statsFor(wear, job)) - rating(statsFor({}, job));
 }
 function candidates(p) {
   const current = rating(stat);
   return s.bag
     .flatMap((item, index) => {
       if (def(item).p !== p || !canWear(item)) return [];
-      const next = statsFor({ ...s.wear, [p]: item });
+      const wear = { ...s.wear, [p]: item };
+      if (removesOffhand(item)) delete wear[9];
+      const next = statsFor(wear);
       return [{ item, index, delta: rating(next) - current }];
     })
     .sort((a, b) => b.delta - a.delta || b.item.q - a.item.q);
@@ -640,7 +732,10 @@ function picker(p) {
           "</span>";
         return card(
           row(
-            change + "<br>" + desc(item),
+            change +
+              "<br>" +
+              desc(item) +
+              (removesOffhand(item) ? "<br><b>将卸下盾牌</b>" : ""),
             btn(
               equipped ? "换上" : "穿戴",
               "selected=s.bag[" + index + "];equip()",
@@ -653,9 +748,13 @@ function picker(p) {
   );
 }
 function equip() {
-  if (!canWear(selected)) return toast("职业或等级不符");
+  if (!canWear(selected)) return toast("当前无法穿戴");
   let p = def(selected).p,
     old = s.wear[p];
+  const detach = removesOffhand(selected);
+  const extra = (old === selected ? 1 : old ? 0 : -1) + (detach ? 1 : 0);
+  if (extra > 0 && s.bag.length + extra > 100)
+    return toast("请先腾出 " + extra + " 个背包格");
   if (old === selected) {
     if (s.bag.length >= 100) return toast("背包已满");
     delete s.wear[p];
@@ -666,6 +765,10 @@ function equip() {
     s.bag.splice(i, 1);
     if (old) s.bag.unshift(old);
     s.wear[p] = selected;
+  }
+  if (detach) {
+    s.bag.unshift(s.wear[9]);
+    delete s.wear[9];
   }
   panel(0);
 }
@@ -694,6 +797,7 @@ function forge(i) {
 function craft(id) {
   let d = catalog[id],
     cost = 10 + d.z * 5;
+  if (d.set || levels[d.z] > s.level || (d.job >= 0 && d.job !== s.job)) return;
   if (s.ore < cost || s.bag.length >= 100) return toast("材料不足或背包已满");
   s.ore -= cost;
   s.bag.unshift(make(d, 2 + pick(3)));
@@ -727,13 +831,22 @@ function panel(i) {
         need() +
         "　击败 " +
         fmt(s.kills) +
-        " 只<br><small>随时切换职业，专属装备自动保留，通用装备共享。10 级一转，30 级可自由切换分支。</small><br>" +
-        jobs.map((j, k) => btn(j, "choose(" + k + ")", k !== s.job)).join("") +
-        "<br>" +
+        " 只<br><small>三系独立配装 · 评分已扣除裸装基础值</small><br>" +
+        '<div class="profession">' +
+        jobs
+          .map((j, k) =>
+            btn(
+              "<span>" + j + "</span><br>装备 " + fmt(gearScore(k)) + " 分",
+              "choose(" + k + ")",
+              k !== s.job,
+            ),
+          )
+          .join("") +
+        "</div>" +
         [
-          "战士一转生命 +50",
-          "法师一转攻击 +12，额外伤害 +5",
-          "弓手一转暴击 +15%",
+          "战士 · 板甲 · 单手剑配盾减伤 25%，双手剑主攻",
+          "法师 · 布甲 · 单手杖搭配输出宝珠或治疗圣典",
+          "弓手 · 皮甲 · 长弓占用双手",
         ][s.job],
     );
     if (s.level >= 30)
@@ -751,12 +864,21 @@ function panel(i) {
       );
     t +=
       '<div class="gear-grid">' +
-      parts
-        .map((part, k) => {
+      slotOrder
+        .map((k) => {
+          const part = parts[k];
+          if (k === 9 && offhandReason())
+            return (
+              '<button disabled class="card"><b>副手</b><br><small>' +
+              offhandReason() +
+              "</small></button>"
+            );
           const item = w[k];
           const best = candidates(k)[0];
           return (
-            '<button class="card" onclick="activePart=' +
+            '<button class="card" data-part="' +
+            k +
+            '" onclick="activePart=' +
             k +
             ';panel(9)">' +
             row(
@@ -874,7 +996,7 @@ function panel(i) {
               (s.seen.includes(x.id) ? "✓ " : "◇ ") +
                 x.name +
                 "<br><small>" +
-                (jobs[x.job] || "通用") +
+                gearType(x) +
                 " · " +
                 (x.set ? "首领专属" : "芽团掉落") +
                 "</small>",
@@ -918,7 +1040,7 @@ function panel(i) {
         " · Lv." +
         levels[d.z] +
         "　" +
-        (jobs[d.job] || "通用") +
+        gearType(d) +
         "<br>" +
         desc(o) +
         "<br>来源　" +
@@ -937,6 +1059,10 @@ function panel(i) {
     if (i === 6)
       t +=
         (!e && w[p] ? card("已装备　" + desc(w[p])) : "") +
+        (removesOffhand(o) ? "<b>将同时卸下盾牌</b><br>" : "") +
+        (d.p === 9 && d.job === s.job && offhandReason()
+          ? offhandReason() + "<br>"
+          : "") +
         btn(e ? "卸下" : "装备", "equip()", false, !canWear(o)) +
         btn("强化", "panel(7)") +
         btn(
@@ -1059,7 +1185,14 @@ function draw(t) {
   c.save();
   c.translate(Math.round(hx), Math.round(y));
   c.scale(dir * 1.35, 1.35);
-  hero(0, 0, s.job, moving ? Math.round(Math.sin(t / 55)) : 0, hat());
+  hero(
+    0,
+    0,
+    s.job,
+    moving ? Math.round(Math.sin(t / 55)) : 0,
+    hat(),
+    s.wear[9] && def(s.wear[9]).kind,
+  );
   c.restore();
   for (let j = 0; j < 4; j++)
     r(hx - 4 + j, y - 36 + j, 8 - j * 2, 1, "#ffde55");

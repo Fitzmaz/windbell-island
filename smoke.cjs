@@ -15,6 +15,7 @@ async function run() {
     await p.goto(pathToFileURL(__dirname + "/index.html").href);
     await p.evaluate(() => {
       for (let i = 0; i < 25; i++) tick();
+      s.bag.push(make(catalog[0], 2));
     });
     for (const text of [
       "背包",
@@ -31,10 +32,7 @@ async function run() {
       "挑战首领",
     ]) {
       if (text === "已穿戴格") {
-        await p
-          .locator(".gear-grid button")
-          .nth(await p.evaluate(() => Number(Object.keys(s.wear)[0])))
-          .click();
+        await p.locator(".gear-grid button").nth(0).click();
         continue;
       }
       await p.getByText(text, { exact: true }).first().click();
@@ -87,6 +85,7 @@ async function run() {
       s.branch = 1;
       delete s.jobBranches;
       delete s.jobGear;
+      delete s.gearVersion;
       save();
     });
     await p.reload();
@@ -102,7 +101,7 @@ async function run() {
         s.bag.length,
         Object.keys(s.wear),
       ]),
-      [1, 0, 100, ["1"]],
+      [1, 0, 100, []],
     );
     await click("战士");
     assert.deepEqual(
@@ -129,9 +128,112 @@ async function run() {
       ]),
       [1, 0, 55, 22],
     );
+    await click("角色");
+    assert.equal(await p.locator(".profession button").count(), 3);
+    assert.deepEqual(
+      await p.evaluate(() =>
+        Array.from(document.querySelectorAll(".profession button"), (b) =>
+          b.innerText.includes("分"),
+        ),
+      ),
+      [true, true, true],
+    );
+    if (process.env.GEAR_PREVIEW)
+      await p.screenshot({ path: process.env.GEAR_PREVIEW });
+    const checks = await p.evaluate(() => {
+      const results = [];
+      const check = (ok, msg) => {
+        if (!ok) results.push(msg);
+      };
+      function item(p, kind, job = s.job) {
+        const d = catalog.find(
+          (d) =>
+            d.z === 0 &&
+            d.p === p &&
+            d.job === job &&
+            (!kind || d.kind === kind),
+        );
+        return { ...make(d, 1), a: 0, v: 1, base: 8 };
+      }
+      function put(o) {
+        s.bag.push(o);
+        selected = o;
+        equip();
+      }
+      const before = gearScore(0);
+      check(gearScore(2) === 0, "空配装评分");
+      s.bag = [];
+      setBranch(1);
+      const attack = stat.atk;
+      put(item(9, "输出"));
+      check(stat.atk === attack + 9, "宝珠输出");
+      setBranch(0);
+      check(stat.atk === Math.round((attack + 9) * 1.25), "输出分支倍率");
+      setBranch(1);
+      put(item(9, "治疗"));
+      check(stat.a[16] === 8 && stat.atk === attack + 1, "圣典治疗");
+      put(item(7, null, -1));
+      put(item(8, null, -1));
+      const mageScore = gearScore(1);
+      check(before === gearScore(0), "其他职业评分不变");
+      choose(0);
+      check(
+        !s.wear[7] &&
+          !s.wear[8] &&
+          canWear(item(7, null, -1)) &&
+          canWear(item(8, null, -1)),
+        "通用首饰独立",
+      );
+      check(!canWear(item(9, "盾牌")), "双手与盾互斥");
+      put(item(0, "单手"));
+      put(item(9, "盾牌"));
+      check(stat.block === 0.25, "盾牌减伤");
+      const two = item(0, "双手");
+      s.bag = [two, ...Array.from({ length: 99 }, () => item(3))];
+      selected = two;
+      equip();
+      check(stat.block === 0.25 && s.bag.length === 100, "满包保护");
+      s.bag.pop();
+      const expected = gearScore(0) + candidates(0)[0].delta;
+      equip();
+      check(
+        !s.wear[9] && s.bag.length === 100 && gearScore(0) === expected,
+        "自动卸盾与评分一致",
+      );
+      choose(2);
+      check(
+        catalog
+          .filter((d) => d.p === 0 && d.job === 2)
+          .every((d) => d.kind === "双手") && candidates(9).length === 0,
+        "弓手双手",
+      );
+      check(
+        catalog.filter((d) => d.p === 6).every((d) => d.set),
+        "披风来源",
+      );
+      for (const job of [0, 1, 2]) {
+        choose(job);
+        for (let p = 1; p <= 5; p++)
+          for (const j of [0, 1, 2])
+            check(canWear(item(p, null, j)) === (j === job), "职业护甲");
+      }
+      check(mageScore === gearScore(1), "换系评分稳定");
+      choose(1);
+      return results;
+    });
+    assert.deepEqual(checks, []);
+    await p.reload();
+    assert.deepEqual(
+      await p.evaluate(() => [
+        s.wear[9].id,
+        s.jobGear[0][9] === undefined,
+        gearScore(2),
+      ]),
+      [101, true, 0],
+    );
     assert.deepEqual(errors, []);
     console.log(
-      "通过：装备、强化、技能、首领、离线收益、存档、等级上限、二转切换和推荐换装",
+      "通过：装备、强化、技能、首领、离线收益、存档、等级上限、职业配装、武器互斥和整套评分",
     );
   } finally {
     await browser.close();
