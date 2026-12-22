@@ -40,6 +40,8 @@ async function run() {
     assert.deepEqual(
       await p.evaluate(() => {
         for (let i = 0; i < 45; i++) tick();
+        // Move cooldown deadlines back by the simulated eight hours.
+        for (let slot = 0; slot < cd.length; slot++) cd[slot] -= 28800000;
         resume(28800);
         return [
           s.level,
@@ -57,6 +59,7 @@ async function run() {
       await p.evaluate(() => {
         for (let i = 1; i < 6; i++) {
           travel(i);
+          for (let slot = 0; slot < cd.length; slot++) cd[slot] -= 28800000;
           resume(28800);
         }
         return [s.level, s.zone, s.bag.length];
@@ -386,9 +389,67 @@ async function run() {
     assert.equal(await p.evaluate(() => candidates(0)[0].item.lock), true);
     await click("按当前收益排序");
     assert.equal(await p.evaluate(() => candidates(0)[0].item.base), 9);
+    await p.evaluate(() => localStorage.clear());
+    await p.goto(pathToFileURL(__dirname + "/windbell.html").href);
+    const mode = p.locator("#belt .auto");
+    await mode.click();
+    assert.equal(await mode.innerText(), "半自动");
+    const semi = await p.evaluate(() => {
+      cd.fill(0);
+      s.hp = 30;
+      s.gold = 100;
+      mob.hp = 10000;
+      mob.max = 10000;
+      tick();
+      hud();
+      return [mob.hp < 10000, s.gold, ...cd];
+    });
+    assert.deepEqual(semi, [true, 100, 0, 0, 0]);
+    await p.getByLabel("强击", { exact: true }).click();
+    const deadline = await p.evaluate(() => cd[0]);
+    await mode.click();
+    assert.equal(await mode.innerText(), "全自动");
+    const full = await p.evaluate(() => {
+      s.hp = 20;
+      mob.hp = 10000;
+      s.gold = 100;
+      const now = Date.now();
+      tick(now);
+      hud();
+      return [cd[0], cd[1] > now, cd[2] > now, s.gold, s.hp > 60];
+    });
+    assert.deepEqual(full, [deadline, true, true, 85, true]);
+    const reading = () =>
+      p.evaluate(() => [
+        getComputedStyle(skillButtons[1], "::before").getPropertyValue(
+          "--sweep",
+        ),
+        parseFloat(skillButtons[1].style.getPropertyValue("--elapsed")),
+      ]);
+    const start = await reading();
+    await p.waitForTimeout(320);
+    const later = await reading();
+    assert.notEqual(start[0], later[0]);
+    assert.ok(later[1] > start[1]);
+    await p.evaluate(() => {
+      const now = Date.now();
+      cd[0] = now + 1100;
+      cd[1] = now + 6800;
+      cd[2] = now + 2400;
+      hud();
+    });
+    if (process.env.AUTO_PREVIEW)
+      await p.locator("#belt").screenshot({ path: process.env.AUTO_PREVIEW });
+    await mode.click();
+    assert.equal(await p.locator("#belt.automatic").count(), 0);
+    await p.waitForFunction(() => !skillButtons[0].disabled);
+    assert.equal(await p.locator(".skill span").first().innerText(), "");
+    await p.reload();
+    assert.equal(await mode.innerText(), "半自动");
+    assert.equal(await p.locator(".skill").nth(1).isDisabled(), true);
     assert.deepEqual(errors, []);
     console.log(
-      "通过：装备、强化、技能、首领、离线收益、存档、等级上限、职业配装、武器互斥、整套评分、后台强化、卷轴迁移、背包保留数量、评分淘汰、筛选、职业图鉴、制作返回和双重评分",
+      "通过：装备、强化、技能、首领、离线收益、存档、等级上限、职业配装、武器互斥、整套评分、后台强化、卷轴迁移、背包保留数量、评分淘汰、筛选、职业图鉴、制作返回、双重评分、自动战斗与冷却动画",
     );
   } finally {
     await browser.close();

@@ -208,11 +208,72 @@
     .skill .icon {
       width: 10cqw;
     }
+    @property --sweep {
+      syntax: "<angle>";
+      inherits: false;
+      initial-value: 0deg;
+    }
+    @keyframes orbit {
+      to {
+        --sweep: 360deg;
+      }
+    }
+    .skill:disabled {
+      opacity: 1;
+    }
+    .automatic .skill::before {
+      content: "";
+      position: absolute;
+      inset: -1px;
+      border-radius: 8px;
+      padding: 3px;
+      background: conic-gradient(
+        from var(--sweep),
+        #53deae 0deg 180deg,
+        #68f6cf 260deg,
+        #ffef83 330deg,
+        #fffde2 358deg,
+        #53deae 360deg
+      );
+      -webkit-mask:
+        linear-gradient(#fff 0 0) content-box,
+        linear-gradient(#fff 0 0);
+      -webkit-mask-composite: xor;
+      mask-composite: exclude;
+      animation: orbit 1.65s linear infinite;
+      pointer-events: none;
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .automatic .skill::before {
+        animation: none;
+      }
+    }
     .skill span {
       position: absolute;
-      bottom: 0;
-      right: 1cqw;
-      font-size: 3cqw;
+      inset: 2px;
+      display: grid;
+      place-items: center;
+      border-radius: 5px;
+      color: white;
+      font: bold 5cqw/1 monospace;
+      text-shadow:
+        0 1px 3px #080e23,
+        1px 0 #080e23,
+        -1px 0 #080e23,
+        0 -1px #080e23;
+      pointer-events: none;
+    }
+    .skill:disabled span {
+      background: conic-gradient(
+        transparent 0 var(--elapsed),
+        rgba(4, 9, 25, 0.74) var(--elapsed) 360deg
+      );
+    }
+    .belt:not(.automatic) .auto {
+      color: #cfdbeb;
+    }
+    .belt:not(.automatic) .auto .icon {
+      filter: grayscale(1);
     }
     .boss,
     .action {

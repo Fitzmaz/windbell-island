@@ -381,7 +381,6 @@ function spawn(big = false) {
     elite,
     lane: big ? 0 : [0, 1, 2, 0, 2, 1][s.kills % 6],
     x: big ? 160 : [153, 53, 185, 77, 205, 39][s.kills % 6],
-    turn: 0,
   };
 }
 function reward() {
@@ -434,10 +433,17 @@ function reward() {
   }
   spawn();
 }
-function tick(power = 1) {
-  let a = stat.a;
-  mob.turn++;
-  if (s.auto && power === 1 && mob.turn % 3 === 0) power = 2;
+function tick(now = Date.now()) {
+  if (s.auto && s.hp < stat.hp * 0.35) useSkill(2, now);
+  attack(1);
+  if (s.auto) {
+    useSkill(0, now);
+    useSkill(1, now);
+    if (s.hp < stat.hp * 0.35) useSkill(2, now);
+  }
+}
+function attack(power) {
+  const a = stat.a;
   let crit = pick(100) < 8 + a[2],
     hit = Math.ceil(
       (stat.atk + a[15] + (s.job === 1 && s.level >= 10 ? 5 : 0)) *
@@ -463,9 +469,6 @@ function tick(power = 1) {
     log("体力耗尽，已返回草坡休息");
     s.zone = 0;
     spawn();
-  } else if (s.hp < stat.hp * 0.35 && s.auto && s.gold >= 15) {
-    s.gold -= Math.max(0, 15 - a[18]);
-    s.hp = Math.min(stat.hp, s.hp + Math.ceil(stat.hp * 0.5));
   }
 }
 function travel(i) {
@@ -527,16 +530,69 @@ $("nav").innerHTML = ["role", "bag", "sword", "map", "book"]
       "</button>",
   )
   .join("");
-let cd = [0, 0, 0];
-function cast(i) {
-  if (Date.now() < cd[i]) return;
+const durations = [3000, 10000, 5000];
+const cd = (s.cooldowns ??= [0, 0, 0]);
+function useSkill(i, now) {
+  if (now < cd[i]) return false;
   if (i === 2) {
-    if (s.hp === stat.hp || s.gold < 15) return toast("生命已满或金币不足");
-    s.gold -= 15;
+    const cost = Math.max(0, 15 - stat.a[18]);
+    if (s.hp === stat.hp || s.gold < cost) return false;
+    s.gold -= cost;
     s.hp = Math.min(stat.hp, s.hp + Math.ceil(stat.hp * 0.5));
-  } else tick(i ? 5 : 2);
-  cd[i] = Date.now() + [3000, 10000, 5000][i];
+  } else attack(i === 0 ? 2 : 5);
+  cd[i] = now + durations[i];
+  return true;
+}
+function cast(i) {
+  const now = Date.now();
+  if (now < cd[i]) return;
+  if (!useSkill(i, now)) return toast("生命已满或金币不足");
   hud();
+  save();
+}
+function toggleAuto() {
+  s.auto = !s.auto;
+  log(
+    s.auto
+      ? "全自动 · 自动释放技能和低血量治疗"
+      : "半自动 · 自动普攻，手动释放技能和喝药",
+  );
+  hud();
+  save();
+}
+// Keep these nodes mounted so HUD refreshes never restart the border sweep.
+const belt = $("belt");
+belt.innerHTML =
+  ["slash", "fire", "pot"]
+    .map(
+      (k, i) =>
+        '<button aria-label="' +
+        ["强击", "爆发", "治疗"][i] +
+        '" class="slot skill" onclick="cast(' +
+        i +
+        ')">' +
+        icons[k] +
+        "<span></span></button>",
+    )
+    .join("") +
+  '<button class="auto" onclick="toggleAuto()">' +
+  icons.auto +
+  '<span></span></button><button class="action boss" onclick="challenge()"></button>';
+const skillButtons = Array.from(belt.querySelectorAll(".skill"));
+function paintCooldowns(now) {
+  skillButtons.forEach((button, i) => {
+    const remaining = clamp(cd[i] - now, 0, durations[i]);
+    if (!remaining && !button.disabled) return;
+    const cooling = remaining > 0;
+    if (button.disabled !== cooling) button.disabled = cooling;
+    const label = remaining ? String(Math.ceil(remaining / 1000)) : "";
+    const counter = button.lastElementChild;
+    if (counter.textContent !== label) counter.textContent = label;
+    button.style.setProperty(
+      "--elapsed",
+      (360 * (1 - remaining / durations[i])).toFixed(1) + "deg",
+    );
+  });
 }
 function hud() {
   let char =
@@ -565,29 +621,10 @@ function hud() {
     (s.level === 60 ? 100 : (s.exp / need()) * 100) + "%";
   $("nav").children[1].className = s.bag.length ? "dot" : "";
   $("nav").children[2].className = s.sp ? "dot" : "";
-  $("belt").innerHTML =
-    ["slash", "fire", "pot"]
-      .map(
-        (k, i) =>
-          '<button aria-label="' +
-          ["强击", "爆发", "治疗"][i] +
-          '" class="slot skill" onclick="cast(' +
-          i +
-          ')">' +
-          icons[k] +
-          "<span>" +
-          (Math.ceil((cd[i] - Date.now()) / 1000) > 0
-            ? Math.ceil((cd[i] - Date.now()) / 1000)
-            : "") +
-          "</span></button>",
-      )
-      .join("") +
-    '<button class="auto" onclick="s.auto=!s.auto;hud()">' +
-    icons.auto +
-    (s.auto ? "自动" : "手动") +
-    '</button><button class="action boss" onclick="challenge()">' +
-    (boss ? "撤退" : "挑战首领") +
-    "</button>";
+  belt.classList.toggle("automatic", s.auto);
+  belt.querySelector(".auto span").textContent = s.auto ? "全自动" : "半自动";
+  belt.querySelector(".boss").textContent = boss ? "撤退" : "挑战首领";
+  paintCooldowns(Date.now());
   c = $("portrait").getContext("2d");
   c.clearRect(0, 0, 30, 30);
   c.save();
@@ -1130,7 +1167,7 @@ function panel(i) {
       card(
         "技能点 <b>" +
           s.sp +
-          "</b>　每级获得 1 点<br>强击 ×2（3 秒） · 爆发 ×5（10 秒）<br>药水消耗 15 金币，恢复 50% 生命。<br><small>自动模式每第三击打出强击，低血量时喝药。手动模式仍会普攻。</small>",
+          "</b>　每级获得 1 点<br>强击 ×2（3 秒） · 爆发 ×5（10 秒）<br>药水恢复 50% 生命（5 秒），基础花费 15 金币。<br><small>两种模式都会自动普攻。全自动在技能就绪后释放，生命低于 35% 时喝药。半自动由你点按技能和药水。</small>",
       ) +
       [
         "磨砺 · 攻击 +2",
@@ -1387,6 +1424,7 @@ function label(t, x, y, color, size = 7) {
   c.fillText(t, x, y);
 }
 function draw(t) {
+  paintCooldowns(Date.now());
   c = ctx;
   c.imageSmoothingEnabled = false;
   c.drawImage(bg, 0, 0);
@@ -1478,7 +1516,7 @@ function draw(t) {
     label(
       (f.crit ? "!" : "") + f.hit,
       f.x,
-      f.y - 5 - p * 23,
+      f.y - 5 - p * 23 - (f.power === 5 ? 28 : f.power === 2 ? 14 : 0),
       f.crit || f.power > 1 ? gold : "#fffbdf",
       f.crit ? 15 : 12,
     );
@@ -1493,7 +1531,10 @@ function resume(seconds) {
   offline = true;
   drops = sold = 0;
   spawn();
-  for (let i = 0; i < Math.min(28800, seconds); i++) tick();
+  // Replay each second on its own clock so cooldowns also advance offline.
+  const end = Date.now();
+  for (let left = Math.min(28800, seconds) - 1; left >= 0; left--)
+    tick(end - left * 1000);
   offline = false;
   report =
     "离线 " +
@@ -1515,7 +1556,7 @@ scenery();
 hy = ground - 3;
 spawn();
 log("抵达　风铃草坡");
-log("<b>自动冒险中</b>　击败芽团收集装备");
+log((s.auto ? "全自动" : "半自动") + " · 击败芽团收集装备");
 resume(Math.floor((Date.now() - s.time) / 1000));
 hud();
 save();
