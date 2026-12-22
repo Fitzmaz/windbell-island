@@ -310,6 +310,9 @@ function itemScore(item) {
 }
 function storeGear(item) {
   s.bag.push(item);
+  return trimCopies(item);
+}
+function trimCopies(item) {
   if (protectedGear(item)) return true;
   const copies = s.bag.filter(
     (o) =>
@@ -658,17 +661,21 @@ function preview(job) {
   panel(0);
 }
 // Loot may replace a bag entry while a menu is open. Resolve the actual displayed item.
+let pickerScroll = null;
 function bagAction(index, wearNow) {
   const item = displayedBag[index];
   if (!s.bag.includes(item)) {
     panel(page);
     return toast("这件装备已被自动处理，列表已更新");
   }
+  if (page === 9 && !wearNow) pickerScroll = $("sheet").scrollTop;
   selected = item;
   if (wearNow) equip();
   else panel(6);
 }
 function closePanel() {
+  finishCraft();
+  pickerScroll = null;
   viewJob = s.job;
   selected = null;
   displayedBag = [];
@@ -733,17 +740,52 @@ function gearScore(job) {
   const wear = loadout(job);
   return rating(statsFor(wear, job)) - rating(statsFor({}, job));
 }
+// Use the same loadout on both sides. Strip scroll bonuses only from
+// slots involved in the swap, including a shield displaced by a greatsword.
+let compareBy = "baseDelta";
+function unenhanced(item) {
+  return item?.bonus ? { ...item, bonus: 0 } : item;
+}
+function comparison(item) {
+  const p = def(item).p;
+  const current = { ...loadout() },
+    next = { ...current, [p]: item };
+  const score = (wear) => rating(statsFor(wear, viewJob));
+  if (removesOffhand(item)) delete next[9];
+  const delta = score(next) - score(current);
+  if (current[p]) current[p] = unenhanced(current[p]);
+  if (current[9] && !next[9]) current[9] = unenhanced(current[9]);
+  next[p] = unenhanced(item);
+  return { delta, baseDelta: score(next) - score(current) };
+}
+function changeLabel(label, value) {
+  return (
+    '<span style="color:' +
+    (value > 0 ? "#8df6b3" : value < 0 ? "#ff998d" : "#adc5de") +
+    '">' +
+    label +
+    " " +
+    (value > 0 ? "+" : "") +
+    value +
+    "</span>"
+  );
+}
+function comparisonText({ baseDelta, delta }) {
+  return changeLabel("未强化", baseDelta) + "　" + changeLabel("现在换", delta);
+}
 function candidates(p) {
-  const current = rating(statsFor(loadout(), viewJob));
   return s.bag
     .flatMap((item, index) => {
       if (def(item).p !== p || !canWear(item)) return [];
-      const wear = { ...loadout(), [p]: item };
-      if (removesOffhand(item)) delete wear[9];
-      const next = statsFor(wear, viewJob);
-      return [{ item, index, delta: rating(next) - current }];
+      return [{ item, index, ...comparison(item) }];
     })
-    .sort((a, b) => b.delta - a.delta || b.item.q - a.item.q);
+    .sort(
+      (a, b) =>
+        b[compareBy] - a[compareBy] ||
+        b.delta - a.delta ||
+        b.baseDelta - a.baseDelta ||
+        b.item.q - a.item.q,
+    );
 }
 function picker(p) {
   const equipped = loadout()[p],
@@ -761,7 +803,13 @@ function picker(p) {
       )
     : card("当前未装备");
   html +=
-    "<small>按换装评分从高到低排列，优先输出，兼顾生存和挂机收益。数值为相对当前装备的变化。</small>";
+    btn(
+      "按未强化排序",
+      "compareBy='baseDelta';panel(9)",
+      compareBy !== "baseDelta",
+    ) +
+    btn("按当前收益排序", "compareBy='delta';panel(9)", compareBy !== "delta") +
+    "<br><small>分数均为相对当前装备的变化。未强化会扣除双方卷轴加成，现在换则保留实际强化。</small>";
   if (!list.length)
     return (
       html +
@@ -775,27 +823,27 @@ function picker(p) {
   return (
     html +
     list
-      .map(({ item, index, delta }, rank) => {
+      .map((entry, rank) => {
+        const { item, index, delta, baseDelta } = entry;
         const change =
-          '<span style="color:' +
-          (delta > 0 ? "#8df6b3" : delta < 0 ? "#ff998d" : "#adc5de") +
-          '">' +
-          (rank === 0 && delta > 0 ? "★ 推荐 · " : "") +
-          "评分 " +
-          (delta > 0 ? "+" : "") +
-          delta +
-          "</span>";
+          comparisonText(entry) +
+          (baseDelta > 0 && delta <= 0
+            ? "<br><b>值得培养 · 暂不建议换上</b>"
+            : "");
         return card(
           row(
             change +
               "<br>" +
               desc(item) +
               (removesOffhand(item) ? "<br><b>将卸下盾牌</b>" : ""),
-            btn(
-              equipped ? "换上" : "穿戴",
-              "bagAction(" + index + ",true)",
-              rank !== 0 || delta <= 0,
-            ),
+            '<div style="display:grid">' +
+              btn("详情", "bagAction(" + index + ",false)", true) +
+              btn(
+                equipped ? "换上" : "穿戴",
+                "bagAction(" + index + ",true)",
+                rank !== 0 || delta <= 0,
+              ) +
+              "</div>",
           ),
         );
       })
@@ -824,7 +872,7 @@ function equip() {
   }
   if (sold > previousSold)
     toast("同名装备已自动分解 " + (sold - previousSold) + " 件");
-  panel(0);
+  panel(craftScroll !== null ? 4 : 0);
 }
 function scrap(all = false) {
   const visible = new Set(displayedBag);
@@ -837,7 +885,7 @@ function scrap(all = false) {
     sell(o);
     return false;
   });
-  panel(1);
+  panel(craftScroll !== null ? 4 : pickerScroll !== null ? 9 : 1);
 }
 function forge(i) {
   let o = selected,
@@ -859,10 +907,24 @@ function craft(id) {
     return;
   if (s.ore < cost) return toast("材料不足");
   s.ore -= cost;
-  resetFilters();
-  if (!storeGear(make(d, 2 + pick(3)))) toast("同名装备评分未入选，已分解");
+  craftScroll = $("sheet").scrollTop;
+  selected = make(d, 2 + pick(3));
+  s.bag.push(selected);
   if (!s.seen.includes(id)) s.seen.push(id);
-  panel(1);
+  panel(6);
+}
+// Let the player inspect or lock a new piece before the duplicate limit applies.
+let craftScroll = null;
+function finishCraft() {
+  if (craftScroll === null) return;
+  craftScroll = null;
+  if (s.bag.includes(selected) && !trimCopies(selected))
+    toast("新装备未进入保留名额，已分解");
+}
+function bookTab(job) {
+  viewJob = job;
+  panel(4);
+  $("sheet").scrollTop = 0;
 }
 const bagFilters = { job: -1, p: -1, z: -1, q: -1 };
 function resetFilters() {
@@ -934,8 +996,12 @@ function bagPanel() {
         card(
           row(
             "<b>" +
-              itemScore(x) +
-              " 分</b> · " +
+              itemScore(unenhanced(x)) +
+              " 分</b>" +
+              (x.bonus
+                ? " <small>强化后 " + itemScore(x) + " 分</small>"
+                : "") +
+              " · " +
               desc(x) +
               (protectedGear(x) && !x.lock ? "　<small>已保护</small>" : ""),
             btn("查看", "bagAction(" + k + ",false)", true),
@@ -955,6 +1021,14 @@ let bookZone = 0,
 function panel(i) {
   let same = i === page,
     scroll = same ? $("sheet").scrollTop : 0;
+  if (i !== 6 && i !== 7 && pickerScroll !== null) {
+    if (i === 9) scroll = pickerScroll;
+    pickerScroll = null;
+  }
+  if (i !== 6 && i !== 7 && craftScroll !== null) {
+    if (i === 4) scroll = craftScroll;
+    finishCraft();
+  }
   if (i === 8) viewJob = s.job;
   page = i;
   if (i === 9) displayedBag = s.bag.slice();
@@ -1035,8 +1109,11 @@ function panel(i) {
             ';panel(9)">' +
             row(
               "<b>" + part + "</b>",
-              best?.delta > 0
-                ? '<span style="color:#8df6b3">↑ +' + best.delta + "</span>"
+              best?.[compareBy] > 0
+                ? changeLabel(
+                    compareBy === "baseDelta" ? "潜力" : "现在换",
+                    best[compareBy],
+                  )
                 : "<small>›</small>",
             ) +
             (item ? nameOf(item) : "<small>＋ 选择装备</small>") +
@@ -1109,22 +1186,29 @@ function panel(i) {
           ),
         )
         .join("");
-  if (i === 4)
+  if (i === 4) {
+    const visible = catalog.filter(
+      (x) => x.z === bookZone && (x.job < 0 || x.job === viewJob),
+    );
     t =
+      '<div class="profession">' +
+      jobs
+        .map((job, k) => btn(job, "bookTab(" + k + ")", k !== viewJob))
+        .join("") +
+      "</div>" +
       row(
         btn("‹", "bookZone=(bookZone+5)%6;panel(4)", true),
         zones[bookZone] +
           "　收集 " +
-          s.seen.length +
+          visible.filter((x) => s.seen.includes(x.id)).length +
           "/" +
-          catalog.length +
+          visible.length +
           btn("›", "bookZone=(bookZone+1)%6;panel(4)", true),
       ) +
       "碎片 " +
       s.ore +
       "　<small>同区首领装备 2 件攻击 +10，3 件暴击 +10%。首领戒指寻宝 +10%。</small>" +
-      catalog
-        .filter((x) => x.z === bookZone)
+      visible
         .map((x) =>
           card(
             row(
@@ -1150,6 +1234,7 @@ function panel(i) {
           ),
         )
         .join("");
+  }
   if (i === 5)
     t =
       card(
@@ -1187,7 +1272,12 @@ function panel(i) {
     let p = d.p,
       e = w[p] === o;
     t = card(
-      quality[o.q] +
+      (craftScroll !== null ? "<b>制作完成</b> · " : "") +
+        quality[o.q] +
+        "　未强化 " +
+        itemScore(unenhanced(o)) +
+        " 分" +
+        (o.bonus ? " · 当前 " + itemScore(o) + " 分" : "") +
         "<br>" +
         desc(o) +
         "<br>来源　" +
@@ -1205,7 +1295,16 @@ function panel(i) {
     );
     if (i === 6)
       t +=
-        (!e && w[p] ? card("已装备　" + desc(w[p])) : "") +
+        (!e && w[p]
+          ? card(
+              "已装备　" +
+                desc(w[p]) +
+                (canWear(o) ? "<br>" + comparisonText(comparison(o)) : ""),
+            )
+          : "") +
+        (craftScroll !== null
+          ? "<small>离开详情后按同名保留规则整理，想保留可先锁定。</small><br>"
+          : "") +
         (removesOffhand(o) ? "<b>将同时卸下盾牌</b><br>" : "") +
         (d.p === 9 && d.job === viewJob && offhandReason()
           ? offhandReason() + "<br>"
@@ -1219,7 +1318,11 @@ function panel(i) {
         ) +
         (!e ? btn("分解", "scrap()", true, o.lock) : "") +
         "<br>" +
-        btn("返回", "panel(" + (e ? 0 : 1) + ")", true);
+        (craftScroll !== null
+          ? btn("返回制作", "panel(4)", true)
+          : pickerScroll !== null
+            ? btn("返回对比", "panel(9)", true)
+            : btn("返回", "panel(" + (e ? 0 : 1) + ")", true));
     else
       t +=
         rates

@@ -322,9 +322,73 @@ async function run() {
     assert.equal(await p.locator("#sheet .card").count(), 2);
     await click("重置筛选");
     assert.equal(await p.locator("#sheet .card").count(), 109);
+    await click("✕");
+    await click("图鉴");
+    await p.locator("#sheet").getByText("›", { exact: true }).click();
+    for (const job of ["弓手", "法师", "战士"]) {
+      await p.locator(".profession").getByText(job, { exact: true }).click();
+      const entries = await p.locator("#sheet .card").allInnerTexts();
+      assert.ok(
+        entries.some((t) => t.includes("通用")) &&
+          entries.some((t) => t.includes(job)),
+      );
+      assert.ok(entries.every((t) => t.includes("通用") || t.includes(job)));
+    }
+    assert.equal(await p.evaluate(() => s.job), 1);
+    if (process.env.BOOK_PREVIEW)
+      await p.screenshot({ path: process.env.BOOK_PREVIEW });
+    const craftBtn = p.getByRole("button", { name: "制作 15" }).last();
+    await craftBtn.scrollIntoViewIfNeeded();
+    const offset = await p.evaluate(() => $("sheet").scrollTop);
+    assert.ok(offset > 0);
+    await craftBtn.click();
+    await click("锁定");
+    await click("返回制作");
+    assert.deepEqual(
+      await p.evaluate(() => [page, bookZone, viewJob, $("sheet").scrollTop]),
+      [4, 1, 0, offset],
+    );
+    await craftBtn.click();
+    await click("分解");
+    assert.equal(await p.evaluate(() => page), 4);
+    assert.deepEqual(
+      await p.evaluate(() => {
+        const piece = (base, bonus) => ({
+          ...make(catalog[2], 2),
+          base,
+          bonus,
+          a: 0,
+          v: 2,
+          used: bonus ? 2 : 0,
+          plus: bonus ? 2 : 0,
+        });
+        closePanel();
+        s.wear[0] = piece(10, 6);
+        s.bag = [piece(12, 0), piece(9, 9)];
+        const list = candidates(0);
+        panel(0);
+        return [
+          list[0].item.base,
+          list[0].baseDelta > 0,
+          list[0].delta < 0,
+          s.wear[0].bonus,
+        ];
+      }),
+      [12, true, true, 6],
+    );
+    await p.locator('[data-part="0"]').click();
+    assert.match(await p.locator("#sheet").innerText(), /值得培养/);
+    if (process.env.BOOK_PREVIEW)
+      await p.screenshot({ path: "/tmp/compare-view.png" });
+    await p.getByText("详情", { exact: true }).nth(1).click();
+    await click("锁定");
+    await click("返回对比");
+    assert.equal(await p.evaluate(() => candidates(0)[0].item.lock), true);
+    await click("按当前收益排序");
+    assert.equal(await p.evaluate(() => candidates(0)[0].item.base), 9);
     assert.deepEqual(errors, []);
     console.log(
-      "通过：装备、强化、技能、首领、离线收益、存档、等级上限、职业配装、武器互斥、整套评分、后台强化、卷轴迁移、背包保留数量、评分淘汰和筛选",
+      "通过：装备、强化、技能、首领、离线收益、存档、等级上限、职业配装、武器互斥、整套评分、后台强化、卷轴迁移、背包保留数量、评分淘汰、筛选、职业图鉴、制作返回和双重评分",
     );
   } finally {
     await browser.close();
