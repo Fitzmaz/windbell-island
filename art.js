@@ -111,7 +111,7 @@ function drawDamageRow(row, x, y) {
     left += 7;
   }
 }
-function hero(x, y, job = 0, step = 0, gear = 0, offhand = "") {
+function hero(x, y, job = 0, step = 0, gear = 0, offhand = "", pose = 0) {
   c.save();
   c.translate(Math.round(x), Math.round(y));
   let cloth = ["#4778bf", "#9b63ca", "#39ab84"][job];
@@ -165,6 +165,12 @@ function hero(x, y, job = 0, step = 0, gear = 0, offhand = "") {
     r(-8, -17, 16, 2, gear);
     r(3, -18, 3, 3, gold);
   }
+  if (pose && job !== 2) {
+    c.save();
+    c.translate(8, -6);
+    c.rotate(pose * (job === 0 ? 1.05 : 0.62));
+    c.translate(-8, 6);
+  }
   if (job === 0) {
     line(7, -5, 15, -15, 4, ink);
     line(8, -6, 16, -14, 2, "#75d7fb");
@@ -177,6 +183,7 @@ function hero(x, y, job = 0, step = 0, gear = 0, offhand = "") {
     oval(13, -17, 3, 3, "#bd7bff");
     r(12, -19, 2, 2, cream);
   }
+  if (pose && job !== 2) c.restore();
   if (offhand === "盾牌") {
     oval(-7, -6, 5, 6, ink);
     oval(-7, -6, 4, 5, gold);
@@ -191,7 +198,13 @@ function hero(x, y, job = 0, step = 0, gear = 0, offhand = "") {
   }
   if (job === 2) {
     for (let i = -9; i <= 9; i++) r(13 - Math.abs(i) * 0.55, i - 9, 2, 2, gold);
-    r(9, -17, 1, 18, cream);
+    const pull = Math.round(Math.max(0, -pose) * 6);
+    line(9, -17, 9 - pull, -9, 1, cream);
+    line(9 - pull, -9, 9, 0, 1, cream);
+    if (pull) {
+      r(9 - pull, -9, 11, 1, "#a4ffde");
+      r(18 - pull, -10, 2, 3, cream);
+    }
   }
   c.restore();
 }

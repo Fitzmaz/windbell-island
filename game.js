@@ -720,7 +720,7 @@ function useSkill(i, now) {
     if (s.hp === stat.hp || s.gold < cost) return false;
     s.gold -= cost;
     s.hp = Math.min(stat.hp, s.hp + Math.ceil(stat.hp * 0.5));
-  } else return strike(actions[i], now);
+  } else return requestAttack(i, now);
   cd[i] = now + durations[i];
   return true;
 }
@@ -764,10 +764,15 @@ const skillButtons = Array.from(belt.querySelectorAll(".skill"));
 function paintCooldowns(now) {
   skillButtons.forEach((button, i) => {
     const remaining = clamp(cd[i] - now, 0, durations[i]);
-    if (!remaining && !button.disabled) return;
-    const cooling = remaining > 0;
+    const pending = i < 2 && skillPending(i);
+    if (!remaining && !button.disabled && !pending) return;
+    const cooling = remaining > 0 || pending;
     if (button.disabled !== cooling) button.disabled = cooling;
-    const label = remaining ? String(Math.ceil(remaining / 1000)) : "";
+    const label = pending
+      ? "…"
+      : remaining
+        ? String(Math.ceil(remaining / 1000))
+        : "";
     const counter = button.lastElementChild;
     if (counter.textContent !== label) counter.textContent = label;
     button.style.setProperty(
@@ -1677,13 +1682,14 @@ let frameTime,
 // Bursts are keyed by the enemy object. A respawn can reuse the same slot ID.
 const damageStacks = [];
 const damageLife = 940,
-  rowStep = 15;
+  rowStep = 10,
+  glyphHeight = 12;
 function addDamageRow(target, hit, crit, now) {
   let stack = damageStacks.find(
-    (s) => s.target === target && now - s.start < 350,
+    (s) => s.target === target && now - s.start < damageLife,
   );
   if (!stack) {
-    stack = { target, x: target.x, start: now, width: 0, lift: 0, rows: [] };
+    stack = { target, x: target.x, start: now, width: 0, rows: [] };
     damageStacks.push(stack);
   }
   const text = String(hit);
@@ -1694,12 +1700,11 @@ function addDamageRow(target, hit, crit, now) {
   stack.width = Math.max(stack.width, width);
 }
 function damageLayout(time) {
-  const placed = [];
   const visible = [];
   for (let i = 0; i < damageStacks.length; ) {
     const stack = damageStacks[i];
     const age = Math.max(0, time - stack.start);
-    if (age >= damageLife) {
+    if (time - stack.rows.at(-1).start >= damageLife) {
       damageStacks.splice(i, 1);
       continue;
     }
@@ -1707,35 +1712,19 @@ function damageLayout(time) {
     const { target, rows, width } = stack;
     const half = Math.ceil(width / 2);
     const x = clamp(Math.round(stack.x), half, 240 - half);
-    // Reserve the entire column before its delayed hits appear. Only move
-    // upwards so a shorter-lived neighbour disappearing never causes a drop.
-    const base =
+    const y =
       ledges[target.lane][2] -
-      (target.big ? 76 : target.elite ? 56 : 48) -
-      Math.round(age * 0.02);
-    let y = base - stack.lift;
-    const height = rows.length * rowStep;
-    // A lift can put us into an earlier column, so recheck after each move.
-    for (;;) {
-      const overlap = placed.find(
-        (prev) =>
-          Math.abs(x - prev.x) < half + prev.half &&
-          y + rowStep > prev.top &&
-          y + rowStep - height < prev.bottom,
-      );
-      if (!overlap) break;
-      y = overlap.top - rowStep - 2;
-    }
-    stack.lift = base - y;
-    placed.push({ x, half, top: y + rowStep - height, bottom: y + rowStep });
+      (target.big ? 72 : target.elite ? 50 : 41) -
+      Math.round(age * 0.012);
     for (const [n, row] of rows.entries()) {
       const elapsed = time - row.start;
       if (elapsed < 0) break;
+      if (elapsed >= damageLife) continue;
       visible.push({
         row,
         x,
-        y: y - n * rowStep + Math.max(0, 2 - Math.floor(elapsed / 32)),
-        alpha: Math.min(1, (damageLife - age) / 190),
+        y: y - n * rowStep,
+        alpha: Math.min(1, (damageLife - elapsed) / 190),
       });
     }
   }
@@ -1773,7 +1762,16 @@ function label(t, x, y, color, size = 7) {
 function draw(t) {
   const dt = clamp((t - (frameTime ?? t)) / 1000, 0, 0.05);
   frameTime = t;
-  if (battleRunning()) advanceMotion(dt);
+  if (battleRunning() && !document.hidden) {
+    const level = s.level;
+    if (advanceCombat(dt * 1000, Date.now())) {
+      if ([0, 2, 10].includes(page) && level !== s.level) panel(page);
+      else {
+        hud();
+        save();
+      }
+    }
+  }
   paintCooldowns(Date.now());
   c = ctx;
   c.imageSmoothingEnabled = false;
@@ -1822,9 +1820,9 @@ function draw(t) {
   }
   const hx = stance.x,
     hy = ground - 3 - heroHeight();
-  const dir = walking
-    ? Math.sign(destination.x - hx) || stance.dir
-    : stance.dir;
+  const dir =
+    combat.attack?.dir ??
+    (walking ? Math.sign(destination.x - hx) || stance.dir : stance.dir);
   const step = jump ? 1 : walking ? Math.round(Math.sin(stride / 3)) : 0;
   const y = hy - (walking && step ? 1 : 0);
   if (dash)
@@ -1840,6 +1838,8 @@ function draw(t) {
   c.save();
   c.translate(Math.round(hx), Math.round(y));
   c.scale(dir * 1.35, 1.35);
+  const pose = attackPose();
+  if (pose) c.rotate(pose * 0.11);
   hero(
     0,
     0,
@@ -1847,6 +1847,7 @@ function draw(t) {
     step,
     hat(),
     player.wear[9] && def(player.wear[9]).kind,
+    pose,
   );
   c.restore();
   for (let j = 0; j < 4; j++)
@@ -1898,8 +1899,11 @@ function resume(seconds) {
   spawn();
   // Replay each second on its own clock so cooldowns also advance offline.
   const end = Date.now();
-  for (let left = Math.min(28800, seconds) - 1; left >= 0; left--)
-    tick(end - left * 1000);
+  for (let left = Math.min(28800, seconds) - 1; left >= 0; left--) {
+    const now = end - left * 1000;
+    tick(now - 1000);
+    advanceCombat(1000, now);
+  }
   offline = false;
   report =
     "离线 " +

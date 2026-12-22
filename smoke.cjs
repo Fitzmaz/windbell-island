@@ -15,7 +15,10 @@ async function run() {
     p.setDefaultTimeout(5000);
     await p.goto(pathToFileURL(__dirname + "/index.html").href);
     await p.evaluate(() => {
-      for (let i = 0; i < 25; i++) tick();
+      for (let i = 0; i < 25; i++) {
+        tick();
+        advanceCombat(1000, Date.now());
+      }
       s.level = 10;
       stat = recalc();
       s.bag = [make(catalog[0], 2)];
@@ -46,7 +49,10 @@ async function run() {
     }
     assert.deepEqual(
       await p.evaluate(() => {
-        for (let i = 0; i < 45; i++) tick();
+        for (let i = 0; i < 45; i++) {
+          tick();
+          advanceCombat(1000, Date.now());
+        }
         // Move cooldown deadlines back by the simulated eight hours.
         for (let slot = 0; slot < cd.length; slot++) cd[slot] -= 28800000;
         resume(28800);
@@ -438,15 +444,17 @@ async function run() {
       mob.hp = 10000;
       mob.max = 10000;
       tick();
+      advanceCombat(270, Date.now() + 270);
       hud();
       return [mob.hp < 10000, s.gold, ...cd];
     });
     assert.deepEqual(semi, [true, 100, 0, 0, 0]);
     await p.getByLabel("强击", { exact: true }).click();
+    await p.waitForFunction(() => cd[0] > Date.now());
     const deadline = await p.evaluate(() => cd[0]);
     await mode.click();
     assert.equal(await mode.innerText(), "全自动");
-    const full = await p.evaluate(() => {
+    await p.evaluate(() => {
       s.hp = 20;
       mob.hp = 10000;
       combat.wait = 2;
@@ -454,6 +462,10 @@ async function run() {
       const now = Date.now();
       tick(now);
       hud();
+    });
+    await p.waitForFunction(() => cd[1] > Date.now());
+    const full = await p.evaluate(() => {
+      const now = Date.now();
       return [cd[0], cd[1] > now, cd[2] > now, s.gold, s.hp > 60];
     });
     assert.deepEqual(full, [deadline, true, true, 85, true]);
@@ -654,7 +666,7 @@ async function run() {
             check(Math.abs(stance.x - from) > walkSpeed * 0.04, "突进快速移动");
           }
           for (let i = 0; i < 8; i++) {
-            advanceMotion(1);
+            advanceCombat(1000, Date.now() + i * 1000);
             tick(Date.now() + i * 1000);
           }
           spawn();
@@ -865,6 +877,42 @@ async function run() {
     await p.waitForFunction(() => !!fox);
     if (process.env.PET_PREVIEW)
       await p.screenshot({ path: process.env.PET_PREVIEW });
+    const sequence = await p.evaluate(() => {
+      spawn(true);
+      s.auto = true;
+      cd.fill(0);
+      mob.hp = mob.max = 1000000;
+      const now = Date.now();
+      const hits = [];
+      tick(now);
+      let time = 0;
+      for (const dt of [119, 1, 329, 1, 439, 1, 260]) {
+        time += dt;
+        const hp = mob.hp;
+        advanceCombat(dt, now + time);
+        if (mob.hp < hp) hits.push(time);
+      }
+      const finished = !combat.attack && !combat.queue.length;
+      spawn(true);
+      s.auto = false;
+      cd.fill(0);
+      mob.hp = mob.max = 1000000;
+      const manual = useSkill(0, now) && !useSkill(0, now) && useSkill(1, now);
+      advanceCombat(180, now + 180);
+      const pending = cd[0] > now && !cd[1] && skillPending(1);
+      advanceCombat(440, now + 620);
+      const landed = cd[1] > now;
+      refreshSkills();
+      return [
+        hits,
+        finished,
+        manual,
+        pending,
+        landed,
+        !combat.attack && !combat.queue.length,
+      ];
+    });
+    assert.deepEqual(sequence, [[120, 450, 890], true, true, true, true, true]);
     const floatingHits = await p.evaluate(() => {
       damageStacks.length = 0;
       player.branch = 0;
@@ -875,40 +923,78 @@ async function run() {
       const start = damageStacks[0].start;
       const first = damageLayout(start).length;
       const arrows = damageLayout(start + 200);
-      const stacked = arrows.every(
-        ({ x, y }, i) => x === arrows[0].x && y === arrows[0].y - i * rowStep,
-      );
-      damageLayout(start + damageLife);
+      const stacked =
+        rowStep < glyphHeight &&
+        rowStep >= glyphHeight - 2 &&
+        arrows[0].y === ledges[mob.lane][2] - 74 &&
+        arrows.every(
+          ({ x, y }, i) => x === arrows[0].x && y === arrows[0].y - i * rowStep,
+        );
+      damageLayout(start + damageLife + 200);
       spawn();
       const now = start + 1000;
       for (const target of enemies) addDamageRow(target, 1234, true, now);
       addDamageRow(makeEnemy(enemies[0]), 987, false, now);
       const all = damageLayout(now + 200);
-      const clear = all.every(
-        ({ row, x, y }, i) =>
-          x >= row.width / 2 &&
-          x + row.width / 2 <= 240 &&
-          all
-            .slice(0, i)
-            .every(
-              (other) =>
-                Math.abs(y - other.y) >= 12 ||
-                Math.abs(x - other.x) >= (row.width + other.row.width) / 2,
-            ),
-      );
+      const anchored = all.every(({ x, y, row }, i) => {
+        const m = enemies[i % enemies.length];
+        const half = Math.ceil(row.width / 2);
+        return (
+          x === clamp(m.x, half, 240 - half) && y === ledges[m.lane][2] - 43
+        );
+      });
       return [
         first,
         arrows.length,
         stacked,
         all.length,
-        clear,
+        anchored,
         damageLayout(now + damageLife).length,
       ];
     });
     assert.deepEqual(floatingHits, [1, 3, true, 15, true, 0]);
+    const wards = await p.evaluate(() => {
+      player.job = 1;
+      player.branch = 1;
+      player.build = recommended(60, 1);
+      s.zone = 5;
+      s.auto = false;
+      spawn();
+      stat = recalc();
+      const expected = targets(actions[1]);
+      for (const m of enemies) m.hp = m.max = 1000000;
+      strike(actions[1], Date.now());
+      const ward = castEffects[0];
+      const [local, remote] = ward.centers;
+      const match =
+        local.x === stance.x &&
+        local.lane === stance.lane &&
+        remote.lane !== stance.lane &&
+        expected.every((m) =>
+          ward.centers.some(
+            (center) => distance(m, center) <= actions[1].range,
+          ),
+        );
+      const victim = expected.find((m) => m.lane === remote.lane);
+      const hp = victim.hp;
+      drawCast(ward.start + 600);
+      const visible = castEffects.includes(ward);
+      advanceCombat(999, Date.now() + 999);
+      const waiting = victim.hp === hp;
+      advanceCombat(1, Date.now() + 1000);
+      const pulse = waiting && victim.hp < hp && ward.pulseAt !== undefined;
+      drawCast(ward.start + ward.duration + 1);
+      const ended = !castEffects.includes(ward);
+      spawn(true);
+      mob.hp = mob.max = 1000000;
+      strike(actions[1], Date.now());
+      drawCast(performance.now() + 300);
+      return [match, visible, pulse, ended, castEffects[0].centers.length];
+    });
+    assert.deepEqual(wards, [true, true, true, true, 1]);
     assert.deepEqual(errors, []);
     console.log(
-      "通过：连射伤害逐行上叠、群攻数字避让、伙伴扑击、行走、跳跃、突进、角色增删、同职业切换、共享背包、装备、强化、技能、首领、离线收益、存档、等级上限、职业配装、武器互斥、整套评分、后台强化、卷轴迁移、背包保留数量、评分淘汰、筛选、职业图鉴、制作返回、双重评分、自动战斗、冷却动画、存档导入导出、错误文件保护、六分支技能、长按加点、洗点和前置校验",
+      "通过：双星结界和星核脉冲、连射伤害逐行上叠、群攻数字固定、攻击前后摇与手动排队、伙伴扑击、行走、跳跃、突进、角色增删、同职业切换、共享背包、装备、强化、技能、首领、离线收益、存档、等级上限、职业配装、武器互斥、整套评分、后台强化、卷轴迁移、背包保留数量、评分淘汰、筛选、职业图鉴、制作返回、双重评分、自动战斗、冷却动画、存档导入导出、错误文件保护、六分支技能、长按加点、洗点和前置校验",
     );
   } finally {
     await browser.close();

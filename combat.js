@@ -55,6 +55,8 @@ function refreshSkills() {
     speed: 0,
     swings: 0,
     follow: 0,
+    attack: null,
+    queue: [],
     pulse: null,
     wait: 0,
   };
@@ -241,7 +243,16 @@ function inBasicRange() {
     Math.abs(mob.x - stance.x) <= [34, 115, 190][player.job]
   );
 }
-function targets(a) {
+function twinCenters(range) {
+  const other = enemies.filter((m) => m.lane !== stance.lane);
+  const density = (p) => other.filter((m) => distance(p, m) <= range).length;
+  const anchor = other.sort((x, y) => density(y) - density(x))[0];
+  return (anchor ? [stance, anchor] : [stance]).map(({ x, lane }) => ({
+    x,
+    lane,
+  }));
+}
+function targets(a, centers) {
   if (!mob || jump || dash) return [];
   if (a.id === undefined && !inBasicRange()) return [];
   const same = enemies.filter((m) => m.lane === stance.lane);
@@ -286,15 +297,9 @@ function targets(a) {
       );
     }
     case "双星": {
-      const density = (p) =>
-        other.filter((m) => distance(p, m) <= a.range).length;
-      const anchor = other.sort((x, y) => density(y) - density(x))[0];
+      centers ??= twinCenters(a.range);
       return enemies
-        .filter(
-          (m) =>
-            distance(m, stance) <= a.range ||
-            (anchor && distance(m, anchor) <= a.range),
-        )
+        .filter((m) => centers.some((center) => distance(m, center) <= a.range))
         .slice(0, a.count);
     }
     default:
@@ -343,14 +348,15 @@ function strike(action, now) {
     j = player.job,
     b = player.branch,
     c = combat;
+  const centers = action?.shape === "双星" ? twinCenters(action.range) : null;
   const list = action
-    ? targets(action)
+    ? targets(action, centers)
     : !jump && !dash && inBasicRange()
       ? [mob]
       : [];
   if (!list.length || !mob) return false;
   const { shape, power = 100, slot = -1, id = -1, n = 0 } = action || {};
-  if (action && !offline) showCast(action, list);
+  const effect = action && !offline ? showCast(action, list, centers) : null;
   if (j === 2 && b === 1) {
     if (id === 4) sendFox(list[0]);
     if (id === 5) sendFox(list.find((m) => m.lane !== stance.lane || m.big));
@@ -434,7 +440,7 @@ function strike(action, now) {
                 : 0))) /
             100,
         );
-      if (p[11]) c.pulse = { list, power: p[11] * 10 };
+      if (p[11]) c.pulse = { list, power: p[11] * 10, effect, left: 1000 };
     }
     if (id === 1 && n >= 20)
       for (const m of list.filter((m) => m.hp <= 0))
@@ -454,19 +460,109 @@ function strike(action, now) {
   settle();
   return true;
 }
+// The one-second AI tick requests attacks. Online frames and offline replay
+// advance the same wind-up, hit and recovery phases in milliseconds.
+const attackTiming = [
+  { windup: 120, recovery: 150 },
+  { windup: 180, recovery: 200 },
+  { windup: 240, recovery: 260 },
+];
+function skillPending(slot) {
+  return (
+    (combat.attack?.slot === slot && !combat.attack.hit) ||
+    combat.queue.some((entry) => entry.slot === slot)
+  );
+}
+function requestAttack(slot, now, automatic = false) {
+  if (slot >= 0) {
+    if (now < cd[slot] || skillPending(slot) || !targets(actions[slot]).length)
+      return false;
+  } else if (jump || dash || !inBasicRange()) return false;
+  combat.queue.push({ slot, automatic });
+  return true;
+}
+function beginAttack(now) {
+  while (combat.queue.length) {
+    const { slot, automatic } = combat.queue.shift();
+    if (automatic && !s.auto) continue;
+    if (slot >= 0) {
+      if (now < cd[slot] || !targets(actions[slot]).length) continue;
+    } else if (jump || dash || !inBasicRange()) continue;
+    combat.attack = {
+      slot,
+      elapsed: 0,
+      hit: false,
+      dir: stance.dir,
+      ...attackTiming[slot + 1],
+    };
+    walking = false;
+    return;
+  }
+}
+function advanceCombat(ms, now) {
+  let changed = false;
+  while (ms > 0) {
+    const state = combat;
+    if (!state.attack) beginAttack(Math.round(now - ms));
+    const attack = state.attack;
+    let step = ms;
+    if (attack)
+      step = Math.min(
+        step,
+        (attack.hit ? attack.windup + attack.recovery : attack.windup) -
+          attack.elapsed,
+      );
+    if (state.pulse) step = Math.min(step, state.pulse.left);
+    if (!attack || dash) advanceMotion(step / 1000);
+    if (attack) attack.elapsed += step;
+    ms -= step;
+    if (state.pulse) {
+      state.pulse.left -= step;
+      if (state.pulse.left <= 0) {
+        const { effect, list, power } = state.pulse;
+        state.pulse = null;
+        if (effect && !offline) {
+          effect.pulseAt = performance.now() - effect.start;
+          effect.duration = effect.pulseAt + 520;
+        }
+        for (const target of list) damage(target, power);
+        settle();
+        changed = true;
+      }
+    }
+    if (!attack || state !== combat) continue;
+    if (!attack.hit && attack.elapsed >= attack.windup) {
+      attack.hit = true;
+      const landed = strike(
+        attack.slot < 0 ? null : actions[attack.slot],
+        Math.round(now - ms),
+      );
+      if (!landed) state.attack = null;
+      changed = true;
+    } else if (attack.elapsed >= attack.windup + attack.recovery) {
+      state.attack = null;
+    }
+  }
+  return changed;
+}
+function attackPose() {
+  const a = combat.attack;
+  if (!a) return 0;
+  const strength = [0.72, 0.9, 1.1][a.slot + 1];
+  return (
+    strength *
+    (a.hit
+      ? (1 - (a.elapsed - a.windup) / a.recovery) ** 2
+      : -a.elapsed / a.windup)
+  );
+}
 function tick(now = Date.now()) {
   round++;
   replenish();
   aim();
-  if (offline) advanceMotion(1);
   if (s.auto && s.hp < stat.hp * 0.35) useSkill(2, now);
   const c = combat,
     p = currentBuild().points;
-  if (c.pulse) {
-    for (const t of c.pulse.list) damage(t, c.pulse.power);
-    c.pulse = null;
-    settle();
-  }
   if (player.job === 2 && player.branch === 1 && p[10] && round % 2 === 0) {
     const prey = enemies.find((m) => m.lane !== stance.lane) || mob;
     if (prey) {
@@ -482,21 +578,20 @@ function tick(now = Date.now()) {
       damage(t, p[10] * 6);
   }
   settle();
-  strike(null, now);
+  requestAttack(-1, now);
   c.speed += player.job === 1 ? 0 : p[5] * 3;
   if (c.speed >= 100) {
     c.speed -= 100;
-    strike(null, now);
+    requestAttack(-1, now);
   }
   if (s.auto) {
-    useSkill(0, now);
-    if (now >= cd[1]) {
+    requestAttack(0, now, true);
+    if (now >= cd[1] && !skillPending(1)) {
       const enough =
         targets(actions[1]).length >=
         (actions[1].shape === "全屏" ? 6 : actions[1].count === 3 ? 2 : 3);
       if (boss || enough || ++c.wait >= 3) {
-        useSkill(1, now);
-        c.wait = 0;
+        if (requestAttack(1, now, true)) c.wait = 0;
       }
     }
   }
@@ -576,20 +671,111 @@ function drawFox(time, dt) {
   skyFox(fox.x, ground - 3 - fox.h, dir, time, !!a);
 }
 let castEffects = [];
-function showCast(action, list) {
+function showCast(action, list, centers) {
   const start = performance.now();
-  castEffects.push({
+  const effect = {
     start,
+    centers,
+    duration: centers ? 1250 : 460,
     action,
     job: player.job,
     from: { ...stance },
     hits: list.map(({ x, lane }) => ({ x, lane })),
-  });
+  };
+  castEffects.push(effect);
+  return effect;
+}
+// The two circles use the exact centres captured at cast time.
+function drawTwinWard(effect, time) {
+  const age = Math.max(0, time - effect.start);
+  const pulseAge = age - (effect.pulseAt ?? 0);
+  const flash = Math.max(0, 1 - pulseAge / 370);
+  const open = 1 - Math.pow(1 - Math.min(1, age / 210), 3);
+  const radius = effect.action.range * (0.18 + 0.82 * open);
+  const fade = clamp((effect.duration - age) / 330, 0, 1);
+  const stars = effect.centers.map(({ x, lane }, i) => ({
+    x,
+    base: ledges[lane][2] - 4,
+    y: ledges[lane][2] - 10 - open * 46 + 3 * Math.sin(age / 135 + i * Math.PI),
+  }));
+  c.save();
+  c.globalAlpha = fade;
+  if (stars.length === 2) {
+    const [a, b] = stars;
+    line(a.x, a.y, b.x, b.y, 2, "#6151c0");
+    line(a.x, a.y, b.x, b.y, 1, "#c2ffff");
+    for (let k = 0; k < 3; k++) {
+      const u = (age / 650 + k / 3) % 1;
+      oval(a.x + (b.x - a.x) * u, a.y + (b.y - a.y) * u, 2, 2, cream);
+    }
+  }
+  for (const [i, { x, base, y }] of stars.entries()) {
+    const tint = i ? "#f1b0ff" : "#70f7ff";
+    const shade = i ? "#893cd6" : "#3862ce";
+    const angle = (age / 540) * (i ? -1 : 1);
+    const ring = (rx, ry, color, width) => {
+      c.beginPath();
+      c.ellipse(x, base, rx, ry, 0, 0, 2 * Math.PI);
+      c.strokeStyle = color;
+      c.lineWidth = width;
+      c.stroke();
+    };
+    ring(radius, radius * 0.28, shade, 3);
+    ring(radius, radius * 0.28, tint, 1);
+    ring(radius * 0.81, radius * 0.21, cream, 1);
+    c.globalAlpha = fade * (0.18 + flash * 0.3);
+    c.fillStyle = tint;
+    c.fill();
+    c.globalAlpha = fade;
+    for (let k = 0; k < 8; k++) {
+      const a = angle + (k * Math.PI) / 4;
+      const dx = Math.cos(a) * radius,
+        dy = Math.sin(a) * radius * 0.28;
+      const u = (age / 720 + k * 0.375) % 1;
+      line(x + dx, base + dy, x + dx * 0.75, base + dy * 0.75, 1, cream);
+      oval(x + dx, base + dy, 2, 2, shade);
+      r(x + dx - 1, base + dy - 1, 3, 3, cream);
+      c.globalAlpha = fade * (1 - u);
+      line(x + dx, base + dy - u * 36, x + dx, base + dy - u * 36 - 4, 1, tint);
+      c.globalAlpha = fade;
+    }
+    if (flash > 0) {
+      c.globalAlpha = fade * flash;
+      ring(radius * (1 - flash), radius * 0.3 * (1 - flash), "#ffffff", 2);
+      c.globalAlpha = fade;
+    }
+    const glow = c.createRadialGradient(x, y, 1, x, y, 19);
+    glow.addColorStop(0, "#ffffff");
+    glow.addColorStop(0.4, tint + "cc");
+    glow.addColorStop(1, shade + "00");
+    c.fillStyle = glow;
+    c.fillRect(x - 19, y - 19, 38, 38);
+    // Four-pointed core with bright facets.
+    for (let k = -10; k <= 10; k++) {
+      const w = Math.round(7 * (1 - Math.sqrt(Math.abs(k) / 10)));
+      r(x - w - 1, y + k, 2 * w + 3, 1, shade);
+      r(x - w, y + k, 2 * w + 1, 1, tint);
+      if (Math.abs(k) < 7)
+        r(
+          x - Math.floor(w / 2),
+          y + k,
+          2 * Math.floor(w / 2) + 1,
+          1,
+          "#fffdeb",
+        );
+    }
+  }
+  c.restore();
 }
 function drawCast(time) {
-  castEffects = castEffects.filter((f) => time - f.start < 460);
-  for (const { start, action, job, from, hits } of castEffects) {
-    const p = clamp((time - start) / 460, 0, 1);
+  castEffects = castEffects.filter((f) => time - f.start < f.duration);
+  for (const effect of castEffects) {
+    if (effect.centers) {
+      drawTwinWard(effect, time);
+      continue;
+    }
+    const { start, action, job, from, hits } = effect;
+    const p = clamp((time - start) / effect.duration, 0, 1);
     const y = ledges[from.lane][2] - 15;
     c.save();
     c.globalAlpha = 1 - p * p;
@@ -620,22 +806,20 @@ function drawCast(time) {
         const ty = ledges[t.lane][2] - 13;
         const x0 =
           action.shape === "分路" && t.lane !== from.lane ? t.x - 14 : from.x;
-        const y0 = action.shape === "双星" || action.shape === "分路" ? ty : y;
-        if (action.shape === "双星") oval(t.x, ty, 8, 8, "#98e6ff");
-        else {
-          const end =
-            job === 2 && action.id === 3
-              ? 1 - Math.abs(2 * p - 1)
-              : Math.min(1, p * 4);
-          line(
-            x0,
-            y0,
-            x0 + (t.x - x0) * end,
-            y0 + (ty - y0) * end,
-            2,
-            ["#ffb553", "#ac90ff", "#86f5dc"][job],
-          );
-        }
+        const y0 = action.shape === "分路" ? ty : y;
+
+        const end =
+          job === 2 && action.id === 3
+            ? 1 - Math.abs(2 * p - 1)
+            : Math.min(1, p * 4);
+        line(
+          x0,
+          y0,
+          x0 + (t.x - x0) * end,
+          y0 + (ty - y0) * end,
+          2,
+          ["#ffb553", "#ac90ff", "#86f5dc"][job],
+        );
       }
     }
     c.restore();
