@@ -15,6 +15,8 @@ async function run() {
     await p.goto(pathToFileURL(__dirname + "/index.html").href);
     await p.evaluate(() => {
       for (let i = 0; i < 25; i++) tick();
+      s.level = 10;
+      stat = recalc();
       s.bag = [make(catalog[0], 2)];
     });
     for (const text of [
@@ -28,6 +30,7 @@ async function run() {
       "✕",
       "技能",
       "＋",
+      "确认加点",
       "✕",
       "挑战首领",
     ]) {
@@ -47,7 +50,7 @@ async function run() {
           s.level,
           s.bag.length,
           Object.values(s.wear)[0].plus,
-          s.skills[0],
+          currentBuild().points[0],
           s.won[0],
         ];
       }),
@@ -86,6 +89,9 @@ async function run() {
       s.zone = 0;
       s.job = 0;
       s.branch = 1;
+      delete s.trees;
+      s.skills = [1, 2, 3, 4, 5, 6, 7, 8];
+      s.sp = 23;
       delete s.jobBranches;
       delete s.jobGear;
       delete s.gearVersion;
@@ -202,7 +208,7 @@ async function run() {
       put(item(9, "输出"));
       check(stat.atk === attack + 9, "宝珠输出");
       setBranch(0);
-      check(stat.atk === Math.round((attack + 9) * 1.25), "输出分支倍率");
+      check(stat.atk === attack + 9, "未配点时不叠加旧分支倍率");
       setBranch(1);
       put(item(9, "治疗"));
       check(stat.a[16] === 8 && stat.atk === attack + 1, "圣典治疗");
@@ -395,6 +401,7 @@ async function run() {
     await mode.click();
     assert.equal(await mode.innerText(), "半自动");
     const semi = await p.evaluate(() => {
+      spawn();
       cd.fill(0);
       s.hp = 30;
       s.gold = 100;
@@ -412,6 +419,7 @@ async function run() {
     const full = await p.evaluate(() => {
       s.hp = 20;
       mob.hp = 10000;
+      combat.wait = 2;
       s.gold = 100;
       const now = Date.now();
       tick(now);
@@ -487,18 +495,151 @@ async function run() {
       await p.evaluate(() => [
         s.gold,
         s.level,
-        s.skills,
+        s.trees,
         s.wear,
         s.jobGear,
         s.bag,
       ]),
-      ["gold", "level", "skills", "wear", "jobGear", "bag"].map(
+      ["gold", "level", "trees", "wear", "jobGear", "bag"].map(
         (k) => backup.state[k],
       ),
     );
+    const testTrees = await p.evaluate(() => {
+      const failures = [];
+      const check = (ok, msg) => {
+        if (!ok) failures.push(msg);
+      };
+      const legacy = structuredClone(s);
+      delete legacy.trees;
+      legacy.sp = 0;
+      legacy.skills = Array(8).fill(1);
+      check(
+        validTrees(
+          readSave(JSON.stringify({ format: "windbell-v1", state: legacy })),
+        ),
+        "旧版导入",
+      );
+      const bad = structuredClone(s);
+      bad.trees[0][0].points[0] = 99;
+      let rejected = false;
+      try {
+        readSave(JSON.stringify({ format: "windbell-v2", state: bad }));
+      } catch {
+        rejected = true;
+      }
+      check(rejected, "拒绝超额配点");
+      for (let level = 1; level <= 60; level++) {
+        for (let b = -1; b < 2; b++) {
+          const build = recommended(level, b);
+          check(legal(build, level, b), "推荐合法 " + level);
+          if (level < 30 || b >= 0)
+            check(
+              remaining(build, level).every((n) => !n),
+              "推荐用完 " + level,
+            );
+        }
+      }
+      s.level = 60;
+      s.zone = 5;
+      for (let j = 0; j < 3; j++)
+        for (let b = 0; b < 2; b++) {
+          choose(j);
+          setBranch(b);
+          s.trees[j][b + 1] = recommended(60, b);
+          const plan = currentBuild();
+          check(remaining(plan, 60).join() === "0,0", "点数上限");
+          const invalid = structuredClone(plan);
+          invalid.points[1] = 9;
+          check(!legal(invalid, 60, b), "前置校验");
+          spawn();
+          stat = recalc();
+          check(enemies.length === 14, "满员刷新");
+          check(actions[0].advanced && actions[1].advanced, "二转替换");
+          plan.original[1] = true;
+          refreshSkills();
+          check(actions[1].name === skillNames[j][1], "切回原技能");
+          plan.original[1] = false;
+          refreshSkills();
+          const hits = targets(actions[1]);
+          if (j === 1 && b === 0) check(hits.length === 14, "全屏");
+          if (j === 0 || (j === 2 && b === 0))
+            check(
+              hits.every((t) => t.lane === stance.lane),
+              "同层范围",
+            );
+          if (j === 2 && b === 1)
+            check(
+              hits.some((t) => t.lane !== stance.lane),
+              "伙伴跨层",
+            );
+          const before = hits.map((t) => t.hp);
+          strike(actions[1], Date.now());
+          check(
+            hits.length > 0 && hits.every((t, i) => t.hp < before[i]),
+            "群体命中",
+          );
+          for (let i = 0; i < 8; i++) tick(Date.now() + i * 1000);
+        }
+      choose(0);
+      setBranch(0);
+      closePanel();
+      return failures;
+    });
+    assert.deepEqual(testTrees, []);
+    await click("技能");
+    await click("重置");
+    assert.equal(await p.evaluate(() => currentBuild().points[7]), 30);
+    await click("取消");
+    assert.equal(await p.evaluate(() => draft.points[7]), 30);
+    await click("重置");
+    await click("确认加点");
+    assert.equal(await p.evaluate(() => currentBuild().points[7]), 0);
+    await click("推荐");
+    await click("确认加点");
+    await click("盾卫骑士");
+    assert.equal(await p.evaluate(() => s.branch), 0);
+    await click("重置");
+    await click("确认加点");
+    await p.reload();
+    assert.deepEqual(
+      await p.evaluate(() => [
+        s.trees[0][1].points[7],
+        s.trees[0][2].points[7],
+        s.trees[2][1].points[7],
+      ]),
+      [30, 0, 30],
+    );
+    await p.evaluate(() => {
+      s.trees[0][0] = recommended(29, -1);
+      setBranch(1);
+      closePanel();
+    });
+    assert.equal(await p.evaluate(() => currentBuild().points[1]), 0);
+    await click("技能");
+    await p.getByRole("button", { name: /一转 ·/ }).click();
+    await p.locator(".talentName").first().click();
+    assert.equal(await p.locator(".growth div").count(), 20);
+    await p.locator(".talentName").first().click();
+    const plus = await p.getByText("＋", { exact: true }).first().boundingBox();
+    await p.mouse.move(plus.x + plus.width / 2, plus.y + plus.height / 2);
+    await p.mouse.down();
+    await p.waitForFunction(() => draft.points[0] >= 3);
+    await p.mouse.up();
+    const held = await p.evaluate(() => draft.points[0]);
+    await p.waitForTimeout(250);
+    assert.equal(await p.evaluate(() => draft.points[0]), held);
+    await click("取消");
+    assert.equal(await p.evaluate(() => draft.points[0]), 0);
+    await p.evaluate(() => {
+      setBranch(0);
+      closePanel();
+      panel(2);
+    });
+    if (process.env.SKILL_PREVIEW)
+      await p.screenshot({ path: process.env.SKILL_PREVIEW });
     assert.deepEqual(errors, []);
     console.log(
-      "通过：装备、强化、技能、首领、离线收益、存档、等级上限、职业配装、武器互斥、整套评分、后台强化、卷轴迁移、背包保留数量、评分淘汰、筛选、职业图鉴、制作返回、双重评分、自动战斗、冷却动画、存档导入导出与错误文件保护",
+      "通过：装备、强化、技能、首领、离线收益、存档、等级上限、职业配装、武器互斥、整套评分、后台强化、卷轴迁移、背包保留数量、评分淘汰、筛选、职业图鉴、制作返回、双重评分、自动战斗、冷却动画、存档导入导出、错误文件保护、六分支技能、长按加点、洗点和前置校验",
     );
   } finally {
     await browser.close();

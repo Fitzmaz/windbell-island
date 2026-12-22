@@ -1,0 +1,491 @@
+// Logical positions share the scene's 240-unit coordinate system.
+const populations = [
+  [[38, 121, 167, 208], [49], [187]],
+  [[18, 49, 110, 135, 160, 185, 212], [28, 68], [183]],
+  [
+    [25, 69, 154, 202],
+    [16, 44, 74],
+    [155, 184, 217],
+  ],
+  [
+    [29, 53, 78, 104, 129, 157, 187, 213],
+    [36, 70],
+    [155, 189],
+  ],
+  [
+    [22, 70, 173, 218],
+    [14, 39, 65, 88],
+    [151, 176, 201, 226],
+  ],
+  [
+    [17, 44, 71, 107, 139, 174, 202, 227],
+    [20, 50, 80],
+    [154, 187, 217],
+  ],
+];
+let enemies = [],
+  slots = [],
+  stance,
+  combat,
+  actions,
+  round = 0,
+  nextWave = 0,
+  normalKills = 0;
+const heightOf = [0, 49, 78];
+const distance = (a, b) =>
+  Math.hypot(a.x - b.x, heightOf[a.lane] - heightOf[b.lane]);
+function refreshSkills() {
+  const now = Date.now();
+  actions = [0, 1].map((i) => activeSpec(s.job, s.branch, i));
+  actions.forEach((a, i) => {
+    const duration = a.cd * 1000;
+    if (duration !== durations[i]) {
+      if (cd[i] > now)
+        cd[i] =
+          now + Math.ceil(Math.min(1, (cd[i] - now) / durations[i]) * duration);
+      durations[i] = duration;
+    }
+  });
+  combat = {
+    shield: 0,
+    until: 0,
+    guard: 0,
+    charge: 0,
+    speed: 0,
+    swings: 0,
+    follow: 0,
+    pulse: null,
+    wait: 0,
+  };
+  for (const m of enemies) {
+    m.mark = 0;
+    m.freeze = 0;
+  }
+}
+function makeEnemy(point, big = false, elite = false) {
+  const z = s.zone;
+  const max = (30 + levels[z] * 6 + z * z * 28) * (big ? 10 : elite ? 2 : 1);
+  return { ...point, hp: max, max, big, elite, mark: 0, freeze: 0 };
+}
+function spawn(big = false) {
+  boss = big;
+  round = 0;
+  nextWave = 0;
+  normalKills = 0;
+  slots = populations[s.zone].flatMap((xs, lane) =>
+    xs.map((x) => ({ lane, x, id: lane * 1000 + x })),
+  );
+  enemies = big
+    ? [makeEnemy({ lane: 0, x: 160, id: -1 }, true)]
+    : slots.map((p) => makeEnemy(p));
+  mob = enemies[0];
+  refreshSkills();
+  aim();
+}
+function replenish() {
+  if (boss || (round < nextWave && enemies.length)) return;
+  const z = s.zone,
+    period = [3, 4, 3, 4, 3, 6][z];
+  nextWave = round + period;
+  const priority =
+    z === 4 ? (round % 2 ? 1 : 2) : z === 2 ? Math.floor(round / 3) % 3 : 0;
+  const empty = slots.filter((p) => !enemies.some((m) => m.id === p.id));
+  empty.sort(
+    (a, b) =>
+      (a.last ?? 0) - (b.last ?? 0) ||
+      Number(b.lane === priority) - Number(a.lane === priority),
+  );
+  for (const p of empty.slice(0, [2, 4, 3, 4, 3, 7][z])) {
+    const elite = normalKills >= 10 && !enemies.some((m) => m.elite);
+    if (elite) normalKills -= 10;
+    p.last = round;
+    enemies.push(makeEnemy(p, false, elite));
+  }
+}
+function aim() {
+  if (!enemies.length) {
+    mob = null;
+    return;
+  }
+  const priority = (m) =>
+    Number(m.big) * 100 +
+    Number(m.elite) * 20 +
+    Number(m.lane === mob?.lane) * 4 +
+    Number(s.job === 2 && m.mark > round) * 10;
+  mob = enemies.reduce(
+    (best, m) => (priority(m) > priority(best) ? m : best),
+    enemies[0],
+  );
+  const [lo, hi] = [
+    [10, 230],
+    [10, 86],
+    [151, 230],
+  ][mob.lane];
+  let dir = mob.x < (lo + hi) / 2 ? -1 : 1;
+  let x =
+    s.job === 2
+      ? dir > 0
+        ? lo
+        : hi
+      : clamp(mob.x - dir * (s.job === 1 ? 44 : 25), lo, hi);
+  if (s.job === 2) {
+    const reach = Math.min(
+      actions[0].range,
+      actions[1].shape === "直线" ? actions[1].range : 200,
+    );
+    x = clamp(mob.x - dir * reach, lo, hi);
+  }
+  if (actions[1].shape === "突进") {
+    const count = (from, d) =>
+      enemies.filter(
+        (m) =>
+          m.lane === mob.lane &&
+          (m.x - from) * d >= 0 &&
+          (m.x - from) * d <= 125,
+      ).length;
+    const left = clamp(mob.x - 22, lo, hi),
+      right = clamp(mob.x + 22, lo, hi);
+    dir = count(left, 1) >= count(right, -1) ? 1 : -1;
+    x = dir > 0 ? left : right;
+  }
+  stance = { x, lane: mob.lane, dir };
+}
+function targets(a) {
+  if (!mob) return [];
+  const same = enemies.filter((m) => m.lane === stance.lane);
+  const other = enemies.filter((m) => m.lane !== stance.lane);
+  const nearest = (list) =>
+    list.sort((x, y) => distance(x, stance) - distance(y, stance));
+  const forward = (m) => (m.x - stance.x) * stance.dir;
+  switch (a.shape) {
+    case "全屏":
+      return enemies.slice(0, a.count);
+    case "直线":
+    case "突进":
+    case "分路": {
+      const ray = same
+        .filter((m) => forward(m) >= 0 && forward(m) <= a.range)
+        .sort((x, y) => forward(x) - forward(y));
+      if (a.shape !== "分路") return ray.slice(0, a.count);
+      const lane = other.sort(
+        (x, y) =>
+          other.filter((m) => m.lane === y.lane).length -
+          other.filter((m) => m.lane === x.lane).length,
+      )[0]?.lane;
+      return ray
+        .slice(0, Math.ceil(a.count / 2))
+        .concat(
+          other
+            .filter((m) => m.lane === lane)
+            .slice(0, Math.floor(a.count / 2)),
+        );
+    }
+    case "溅射":
+      return [
+        mob,
+        ...enemies.filter((m) => m !== mob && distance(m, mob) <= a.range),
+      ].slice(0, a.count);
+    case "环身":
+    case "星环": {
+      const pool = a.shape === "环身" || a.n < 10 ? same : enemies;
+      return nearest(pool.filter((m) => distance(m, stance) <= a.range)).slice(
+        0,
+        a.count,
+      );
+    }
+    case "双星": {
+      const density = (p) =>
+        other.filter((m) => distance(p, m) <= a.range).length;
+      const anchor = other.sort((x, y) => density(y) - density(x))[0];
+      return enemies
+        .filter(
+          (m) =>
+            distance(m, stance) <= a.range ||
+            (anchor && distance(m, anchor) <= a.range),
+        )
+        .slice(0, a.count);
+    }
+    default:
+      return distance(stance, mob) <= a.range ? [mob] : [];
+  }
+}
+function damage(m, percent, mult = 1) {
+  if (m.hp <= 0) return 0;
+  const { a, atk } = stat,
+    p = currentBuild().points;
+  const crit = pick(100) < 8 + a[2];
+  if (s.job === 0 && m.mark > round) mult *= 1.2;
+  if (s.job === 2 && Math.abs(m.x - stance.x) >= 80) mult *= 1 + p[4] * 0.02;
+  const hit = Math.ceil(
+    (((atk + a[15] + (s.job === 1 && s.level >= 10 ? 5 : 0)) *
+      (0.9 + Math.random() * 0.2) *
+      percent) /
+      100) *
+      mult *
+      (crit ? 1.6 + a[14] / 100 : 1) *
+      (1 + (m.big ? a[6] : m.elite ? a[17] : 0) / 100),
+  );
+  const applied = Math.min(hit, m.hp);
+  m.hp -= hit;
+  if (!offline) impact(hit, crit, percent / 100, m);
+  return applied;
+}
+function settle() {
+  const dead = enemies.filter((m) => m.hp <= 0);
+  if (!dead.length) return;
+  enemies = enemies.filter((m) => m.hp > 0);
+  for (const m of dead) {
+    if (!m.big && !m.elite) normalKills++;
+    reward(m);
+  }
+  if (dead.some((m) => m.big)) {
+    spawn();
+    return;
+  }
+  if (!enemies.length) replenish();
+  if (!enemies.includes(mob)) aim();
+}
+function strike(action, now) {
+  const p = currentBuild().points,
+    j = s.job,
+    b = s.branch,
+    c = combat;
+  const list = action ? targets(action) : [mob];
+  if (!list.length || !mob) return false;
+  const { shape, power = 100, slot = -1, id = -1, n = 0 } = action || {};
+  if (action && !offline) showCast(action, list);
+  const combo = pick(100) < stat.a[9] ? 2 : 1;
+  let total = 0,
+    bonus = 0,
+    delay = 0;
+  if (slot === -1 && j === 0 && p[4] && ++c.swings % 3 === 0) {
+    for (const m of enemies
+      .filter((m) => m.lane === stance.lane && !m.big)
+      .sort((x, y) => distance(x, stance) - distance(y, stance))
+      .slice(0, 2))
+      m.x += clamp(stance.x - m.x, -12 - p[4], 12 + p[4]);
+  }
+  if (shape === "全屏") {
+    bonus = c.charge * (5 + p[9]);
+    if (c.charge === 3) bonus += power * p[10] * 0.03;
+    c.charge = 0;
+    cd[0] = Math.max(0, cd[0] - p[11] * 300);
+  }
+  for (const [i, m] of list.entries()) {
+    let amount = power + bonus;
+    if (slot === 1 && j === 1 && p[4] && m.mark > round) {
+      amount += 80 + 10 * p[4];
+      delay = 1000;
+      m.mark = 0;
+      if (b === 0 && p[9]) c.charge = Math.min(3, c.charge + 1);
+    }
+    if (j === 0) {
+      if (id === 2 && m.hp <= m.max * 0.35) amount *= 1.5;
+      if (id === 1 && n >= 20) amount *= 1.5;
+      if (id === 3) amount += p[11] * 6;
+    } else if (j === 1) {
+      if (id === 4) amount += 70;
+      if (id === 1 && n >= 15) m.freeze = round + (m.big ? 0 : 2);
+      if (slot >= 0) amount *= 1 + p[5] * 0.02;
+    } else {
+      if (slot === 1 && m.mark > round) {
+        amount += 120 + (id === 5 ? p[11] * 15 : 0);
+        m.mark = 0;
+      }
+      if (id === 1 && n >= 20) amount *= 1 + i * 0.08;
+      if (id === 2) {
+        amount += c.follow;
+        c.follow = 0;
+      }
+      if (id === 3) amount += 85;
+      if (id === 4) amount += 130 * (1 + p[8] * 0.03);
+      if (id === 5 && (m.lane !== stance.lane || m.big))
+        amount += 155 * (1 + p[8] * 0.03) - (m.big ? 0 : power);
+    }
+    if (j === 2 && id === 2) {
+      for (let arrow = 0; arrow < 3 && m.hp > 0; arrow++)
+        total += damage(m, amount / 3, combo);
+    } else total += damage(m, amount, combo);
+    if (slot === 0 && n) m.mark = round + (j === 0 ? 5 : 6);
+  }
+  if (j === 0) {
+    if (id === 4) c.guard = round + 4;
+    if ((id === 1 && n >= 10) || id === 5) {
+      c.shield = Math.ceil(list.length * stat.hp * (id === 5 ? 0.03 : 0.02));
+      c.until = round + 3 + Number(id === 5 && !!s.wear[9]);
+      if (id === 5) s.hp += Math.floor((stat.hp * p[11]) / 100);
+    }
+    if (id === 3) {
+      stance.x = list[list.length - 1].x;
+      if (list.filter((m) => m.hp <= 0).length >= 2)
+        cd[0] = Math.max(0, cd[0] - 300 * p[10]);
+    }
+  } else if (j === 1) {
+    if (id === 2 && p[9]) c.charge = Math.min(3, c.charge + 1);
+    if (id === 5) {
+      if (p[10])
+        s.hp += Math.floor(
+          (stat.hp *
+            (p[10] + (s.wear[9] && def(s.wear[9]).kind === "治疗" ? 3 : 0))) /
+            100,
+        );
+      if (p[11]) c.pulse = { list, power: p[11] * 10 };
+    }
+    if (id === 1 && n >= 20)
+      for (const m of list.filter((m) => m.hp <= 0))
+        for (const t of enemies) if (distance(m, t) <= 32) damage(t, 45);
+  } else if (id === 3 && list.length >= 3) {
+    c.follow = p[10] * 10;
+    cd[0] = Math.max(0, cd[0] - p[11] * 300);
+  }
+  s.hp = Math.min(
+    stat.hp,
+    s.hp +
+      Math.floor(Math.min((total * stat.a[7]) / 100, stat.hp * 0.08)) +
+      stat.a[16] +
+      2,
+  );
+  if (slot >= 0) cd[slot] = now + durations[slot] - delay;
+  settle();
+  return true;
+}
+function tick(now = Date.now()) {
+  round++;
+  replenish();
+  aim();
+  if (s.auto && s.hp < stat.hp * 0.35) useSkill(2, now);
+  const c = combat,
+    p = currentBuild().points;
+  if (c.pulse) {
+    for (const t of c.pulse.list) damage(t, c.pulse.power);
+    c.pulse = null;
+    settle();
+  }
+  if (s.job === 2 && s.branch === 1 && p[10] && round % 2 === 0)
+    damage(
+      enemies.find((m) => m.lane !== stance.lane) || mob,
+      (40 + p[10] * 5) * (1 + p[8] * 0.03),
+    );
+  if (c.until <= round) c.shield = 0;
+  if (c.shield && s.job === 0 && s.branch === 1 && p[10]) {
+    for (const t of enemies
+      .filter((m) => distance(m, stance) <= 34)
+      .slice(0, 3))
+      damage(t, p[10] * 6);
+  }
+  settle();
+  strike(null, now);
+  c.speed += s.job === 1 ? 0 : p[5] * 3;
+  if (c.speed >= 100) {
+    c.speed -= 100;
+    strike(null, now);
+  }
+  if (s.auto) {
+    useSkill(0, now);
+    if (now >= cd[1]) {
+      const enough =
+        targets(actions[1]).length >=
+        (actions[1].shape === "全屏" ? 6 : actions[1].count === 3 ? 2 : 3);
+      if (boss || enough || ++c.wait >= 3) {
+        useSkill(1, now);
+        c.wait = 0;
+      }
+    }
+  }
+  if (round % 2 === 0) {
+    const attackers = enemies
+      .filter(
+        (m) =>
+          m.freeze <= round &&
+          (m.big || (m.lane === stance.lane && distance(m, stance) <= 26)),
+      )
+      .slice(0, 2);
+    for (const m of attackers) {
+      let hit = Math.max(
+        1,
+        Math.floor((2 + s.zone * 6) * (m.big ? 2 : 1) * (1 - stat.block)) -
+          stat.a[19],
+      );
+      if (c.guard > round) {
+        hit = Math.ceil(hit * 0.4);
+        c.guard = 0;
+      }
+      const absorb = Math.min(c.shield, hit);
+      c.shield -= absorb;
+      s.hp -= hit - absorb;
+    }
+  }
+  if (s.hp <= 0) {
+    s.hp = stat.hp;
+    s.zone = 0;
+    spawn();
+    log("体力耗尽，已返回草坡休息");
+  } else if (s.auto && s.hp < stat.hp * 0.35) useSkill(2, now);
+}
+
+let castEffects = [];
+function showCast(action, list) {
+  const start = performance.now();
+  castEffects.push({
+    start,
+    action,
+    job: s.job,
+    from: { ...stance },
+    hits: list.map(({ x, lane }) => ({ x, lane })),
+  });
+}
+function drawCast(time) {
+  castEffects = castEffects.filter((f) => time - f.start < 460);
+  for (const { start, action, job, from, hits } of castEffects) {
+    const p = clamp((time - start) / 460, 0, 1);
+    const y = ledges[from.lane][2] - 15;
+    c.save();
+    c.globalAlpha = 1 - p * p;
+    if (action.shape === "环身" || action.shape === "星环") {
+      const radius = action.range * (0.25 + 0.75 * Math.sin((p * Math.PI) / 2));
+      c.strokeStyle = job === 1 ? "#bbfcff" : "#ffdd89";
+      c.lineWidth = 2;
+      c.beginPath();
+      c.ellipse(
+        from.x,
+        y,
+        radius,
+        job === 1 && action.n >= 10 ? radius : 13,
+        0,
+        0,
+        Math.PI * 2,
+      );
+      c.stroke();
+    } else if (action.shape === "全屏") {
+      for (const t of hits) {
+        const end = ledges[t.lane][2] - 10;
+        line(t.x + 7, end - 62, t.x - 4, end - 32, 2, "#9bcaff");
+        line(t.x - 4, end - 32, t.x + 3, end - 32, 2, "#dfefff");
+        line(t.x + 3, end - 32, t.x, end, 2, "#fffdda");
+      }
+    } else {
+      for (const t of hits) {
+        const ty = ledges[t.lane][2] - 13;
+        const x0 =
+          action.shape === "分路" && t.lane !== from.lane ? t.x - 14 : from.x;
+        const y0 = action.shape === "双星" || action.shape === "分路" ? ty : y;
+        if (action.shape === "双星") oval(t.x, ty, 8, 8, "#98e6ff");
+        else {
+          const end =
+            job === 2 && action.id === 3
+              ? 1 - Math.abs(2 * p - 1)
+              : Math.min(1, p * 4);
+          line(
+            x0,
+            y0,
+            x0 + (t.x - x0) * end,
+            y0 + (ty - y0) * end,
+            2,
+            ["#ffb553", "#ac90ff", "#86f5dc"][job],
+          );
+        }
+      }
+    }
+    c.restore();
+  }
+}

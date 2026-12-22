@@ -446,6 +446,82 @@
       font: inherit;
       padding: 2cqw 0.7cqw;
     }
+    .talent,
+    .skillActions,
+    .branchTabs {
+      display: flex;
+      gap: 1.2cqw;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .talentName {
+      text-align: left;
+      flex: 1;
+      color: #fff2cf;
+      font-size: 3.6cqw;
+    }
+    .talentName small {
+      color: #7be3d6;
+    }
+    .talent b {
+      min-width: 10cqw;
+      text-align: center;
+    }
+    .step {
+      border-radius: 7px;
+      width: 9cqw;
+      height: 9cqw;
+      background: #34567a;
+      border: 1px solid #7494b4;
+      font-size: 4.5cqw;
+      touch-action: none;
+      user-select: none;
+      -webkit-touch-callout: none;
+    }
+    .upgrade {
+      color: #98e6ba;
+    }
+    .growth {
+      background: #0e1829;
+      max-height: 42cqw;
+      overflow: auto;
+      padding: 2cqw;
+      font-size: 3cqw;
+    }
+    .skillActions {
+      position: sticky;
+      bottom: 0;
+      padding: 2cqw 0;
+      background: #253047;
+      box-shadow: 0 -6px 10px #18243a;
+    }
+    .skillActions .action,
+    .branchTabs .action {
+      flex: 1;
+      padding: 2cqw 1cqw;
+      margin: 0.5cqw 0;
+    }
+    .skill em {
+      position: absolute;
+      bottom: -3.7cqw;
+      left: 50%;
+      transform: translateX(-50%);
+      font: 700 2.6cqw system-ui;
+      white-space: nowrap;
+    }
+    .skill b {
+      position: absolute;
+      top: -1.5cqw;
+      right: -1cqw;
+      border-radius: 5px;
+      background: #172139;
+      color: #ffdc70;
+      padding: 0 0.8cqw;
+      font-size: 2.8cqw;
+    }
+    .belt {
+      padding-bottom: 5cqw;
+    }
   </style>
   <canvas id="wall"></canvas>
   <main>
@@ -478,5 +554,7 @@
     <div id="toast"></div>
   </main>
   <script src="art.js"></script>
+  <script src="skills.js"></script>
+  <script src="combat.js"></script>
   <script src="game.js"></script>
 </html>

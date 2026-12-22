@@ -66,13 +66,12 @@ let s = data || {
   ore: 0,
   kills: 0,
   won: [],
-  sp: 0,
-  skills: [0, 0, 0, 0, 0, 0, 0, 0],
   auto: true,
   filter: 0,
   hat: true,
   time: Date.now(),
 };
+migrateTrees(s);
 s.keepCount ??= 3;
 // Merge retired 40% rolls into 70% rolls within the same equipment category.
 if (s.scroll.length === 12) {
@@ -236,34 +235,43 @@ function statsFor(wear, job = s.job) {
     if (count >= 2) atk += 10;
     if (count >= 3) a[2] += 10;
   }
-  let trained = s.level >= 10,
-    advanced = branch >= 0;
-  atk += a[0] + a[[10, 12, 11][job]] * 2 + s.skills[0] * 2;
-  hp += a[1] * 10 + s.skills[1] * 15;
-  if (trained) {
-    if (job === 0) hp += 50;
-    else if (job === 1) atk += 12;
-    else a[2] += 15;
-  }
-  if (advanced) {
-    if (!branch) atk = Math.round(atk * 1.25);
-    else {
-      a[7] += 6;
-      hp += 160;
+  const p = currentBuild(job).points;
+  let block = wear[9] && def(wear[9]).kind === "盾牌" ? 0.25 : 0;
+  atk += a[0] + a[[10, 12, 11][job]] * 2 + p[2] * 2;
+  hp += a[1] * 10;
+  if (s.level >= 10) {
+    if (job === 0) hp += 50 + 15 * p[3];
+    if (job === 1) {
+      atk += 12;
+      block += p[3] * 0.01;
     }
+    if (job === 2) a[2] += 15 + p[3] * 2;
   }
-  a[2] += s.skills[2] * 2;
-  a[4] += s.skills[3] * 2;
-  a[6] += s.skills[4] * 3;
-  a[5] += s.skills[5] * 2;
-  a[9] += s.skills[6] * 2;
-  a[7] += s.skills[7];
+  if (branch >= 0) {
+    if (job === 0 && branch === 0) {
+      if (wear[0] && def(wear[0]).kind === "双手") atk += p[8] * 2;
+      a[2] += p[9];
+    }
+    if (job === 0 && branch === 1) {
+      if (wear[9]) block += p[8] * 0.01;
+      hp += p[9] * 12;
+    }
+    if (job === 1) {
+      atk += p[8] * 2;
+      if (branch === 1) hp += p[9] * 10;
+    }
+    if (job === 2 && branch === 0) {
+      atk += p[8] * 2;
+      a[14] += p[9] * 2;
+    }
+    if (job === 2 && branch === 1) a[2] += p[9];
+  }
   return {
     job,
     a,
     atk,
     hp,
-    block: wear[9] && def(wear[9]).kind === "盾牌" ? 0.25 : 0,
+    block,
   };
 }
 function recalc() {
@@ -299,7 +307,7 @@ function save() {
 function exportSave() {
   const time = Date.now();
   const file = new Blob(
-    [JSON.stringify({ format: "windbell-v1", state: { ...s, time } })],
+    [JSON.stringify({ format: "windbell-v2", state: { ...s, time } })],
     { type: "application/json" },
   );
   const url = URL.createObjectURL(file);
@@ -354,21 +362,25 @@ function readSave(text) {
     );
   }
   if (
-    format !== "windbell-v1" ||
+    !["windbell-v1", "windbell-v2"].includes(format) ||
     !record(v) ||
     v.gearVersion !== 2 ||
     !int(v.time, 1, 8640000000000000) ||
     !int(v.level, 1, 60) ||
     !int(v.job, 0, 2) ||
     !int(v.zone, 0, zones.length - 1) ||
-    ![v.exp, v.gold, v.hp, v.ore, v.kills, v.sp].every((x) => int(x)) ||
+    ![v.exp, v.gold, v.hp, v.ore, v.kills].every((x) => int(x)) ||
     !int(v.filter, 0, 3) ||
     !int(v.keepCount, 1, 10) ||
     typeof v.auto !== "boolean" ||
     typeof v.hat !== "boolean" ||
     !list(v.jobBranches, 3, (x) => int(x, -1, 1)) ||
     v.branch !== v.jobBranches[v.job] ||
-    !list(v.skills, 8, (x) => int(x, 0, 10)) ||
+    (format === "windbell-v1"
+      ? !list(v.skills, 8, (x) => int(x, 0, 10)) ||
+        !int(v.sp) ||
+        v.trees !== undefined
+      : !validTrees(v)) ||
     !list(v.scroll, 9, int) ||
     !list(v.cooldowns, 3, int) ||
     !list(v.won, null, (x) => int(x, 0, zones.length - 1)) ||
@@ -380,6 +392,7 @@ function readSave(text) {
     Object.keys(v.jobGear[v.job]).length
   )
     throw new Error("invalid save");
+  migrateTrees(v);
   return v;
 }
 async function importSave(input) {
@@ -409,7 +422,18 @@ async function importSave(input) {
     return;
   next.time = Date.now();
   next.cooldowns = next.cooldowns.map((t, i) =>
-    Math.min(t, next.time + durations[i]),
+    Math.min(
+      t,
+      next.time +
+        (i === 2
+          ? 5000
+          : activeSpec(
+              next.job,
+              next.branch,
+              i,
+              next.trees[next.job][next.branch + 1],
+            ).cd * 1000),
+    ),
   );
   try {
     localStorage.setItem(key, JSON.stringify(next));
@@ -494,23 +518,10 @@ function drop(rare = false) {
     ),
   );
 }
-function spawn(big = false) {
-  boss = big;
-  let z = s.zone,
-    l = levels[z],
-    elite = !big && s.kills % 10 === 9,
-    max = (30 + l * 6 + z * z * 28) * (big ? 10 : elite ? 2 : 1);
-  mob = {
-    hp: max,
-    max,
-    elite,
-    lane: big ? 0 : [0, 1, 2, 0, 2, 1][s.kills % 6],
-    x: big ? 160 : [153, 53, 185, 77, 205, 39][s.kills % 6],
-  };
-}
-function reward() {
-  let z = s.zone,
-    m = boss ? 10 : mob.elite ? 3 : 1,
+function reward(victim) {
+  const boss = victim.big,
+    m = boss ? 10 : victim.elite ? 3 : 1,
+    z = s.zone,
     a = stat.a;
   let xp =
       s.level >= levels[z] + 16
@@ -530,7 +541,7 @@ function reward() {
   if (!offline)
     log(
       "击败 " +
-        (boss ? "花冠领主" : mob.elite ? "精英芽团" : "芽团") +
+        (boss ? "花冠领主" : victim.elite ? "精英芽团" : "芽团") +
         "　<b>金币 +" +
         cash +
         "</b>　经验 +" +
@@ -540,10 +551,12 @@ function reward() {
     s.exp -= need();
     s.level++;
     if (s.level === 60) s.exp = 0;
-    s.sp++;
     stat = recalc();
     s.hp = stat.hp;
-    log("<b>升级！ Lv." + s.level + "　技能点 +1</b>");
+    if (!offline)
+      log(
+        "<b>升级！ Lv." + s.level + (s.level >= 10 ? "　SP +3" : "") + "</b>",
+      );
   }
   if (boss) {
     if (!s.won.includes(z)) s.won.push(z);
@@ -555,45 +568,6 @@ function reward() {
     let i = pick(s.scroll.length);
     s.scroll[i]++;
     log("获得　" + scrollName(i) + " ×1");
-  }
-  spawn();
-}
-function tick(now = Date.now()) {
-  if (s.auto && s.hp < stat.hp * 0.35) useSkill(2, now);
-  attack(1);
-  if (s.auto) {
-    useSkill(0, now);
-    useSkill(1, now);
-    if (s.hp < stat.hp * 0.35) useSkill(2, now);
-  }
-}
-function attack(power) {
-  const a = stat.a;
-  let crit = pick(100) < 8 + a[2],
-    hit = Math.ceil(
-      (stat.atk + a[15] + (s.job === 1 && s.level >= 10 ? 5 : 0)) *
-        (0.9 + Math.random() * 0.2) *
-        power *
-        (crit ? 1.6 + a[14] / 100 : 1) *
-        (1 + (boss ? a[6] : mob.elite ? a[17] : 0) / 100) *
-        (pick(100) < a[9] ? 2 : 1),
-    );
-  mob.hp -= hit;
-  if (!offline) impact(hit, crit, power);
-  s.hp = Math.min(stat.hp, s.hp + Math.floor((hit * a[7]) / 100) + a[16] + 2);
-  if (mob.hp <= 0) {
-    reward();
-    return;
-  }
-  s.hp -= Math.max(
-    1,
-    Math.floor((2 + s.zone * 6) * (boss ? 2 : 1) * (1 - stat.block)) - a[19],
-  );
-  if (s.hp <= 0) {
-    s.hp = stat.hp;
-    log("体力耗尽，已返回草坡休息");
-    s.zone = 0;
-    spawn();
   }
 }
 function travel(i) {
@@ -655,7 +629,11 @@ $("nav").innerHTML = ["role", "bag", "sword", "map", "book"]
       "</button>",
   )
   .join("");
-const durations = [3000, 10000, 5000];
+const durations = [
+  activeSpec(s.job, s.branch, 0).cd * 1000,
+  activeSpec(s.job, s.branch, 1).cd * 1000,
+  5000,
+];
 const cd = (s.cooldowns ??= [0, 0, 0]);
 function useSkill(i, now) {
   if (now < cd[i]) return false;
@@ -664,14 +642,15 @@ function useSkill(i, now) {
     if (s.hp === stat.hp || s.gold < cost) return false;
     s.gold -= cost;
     s.hp = Math.min(stat.hp, s.hp + Math.ceil(stat.hp * 0.5));
-  } else attack(i === 0 ? 2 : 5);
+  } else return strike(actions[i], now);
   cd[i] = now + durations[i];
   return true;
 }
 function cast(i) {
   const now = Date.now();
   if (now < cd[i]) return;
-  if (!useSkill(i, now)) return toast("生命已满或金币不足");
+  if (!useSkill(i, now))
+    return toast(i === 2 ? "生命已满或金币不足" : "范围内没有目标");
   hud();
   save();
 }
@@ -697,7 +676,7 @@ belt.innerHTML =
         i +
         ')">' +
         icons[k] +
-        "<span></span></button>",
+        "<em></em><b hidden></b><span></span></button>",
     )
     .join("") +
   '<button class="auto" onclick="toggleAuto()">' +
@@ -745,7 +724,21 @@ function hud() {
   $("xp").firstChild.style.width =
     (s.level === 60 ? 100 : (s.exp / need()) * 100) + "%";
   $("nav").children[1].className = s.bag.length ? "dot" : "";
-  $("nav").children[2].className = s.sp ? "dot" : "";
+  $("nav").children[2].className = remaining(currentBuild(), s.level).some(
+    (n) => n > 0,
+  )
+    ? "dot"
+    : "";
+  skillButtons.forEach((el, i) => {
+    const name = actions[i]?.name || "治疗";
+    el.querySelector("em").textContent = name;
+    el.setAttribute("aria-label", name);
+    if (i === 1) {
+      const chip = el.querySelector("b");
+      chip.hidden = false;
+      chip.textContent = "×" + targets(actions[1]).length;
+    }
+  });
   belt.classList.toggle("automatic", s.auto);
   belt.querySelector(".auto span").textContent = s.auto ? "全自动" : "半自动";
   belt.querySelector(".boss").textContent = boss ? "撤退" : "挑战首领";
@@ -836,6 +829,7 @@ function bagAction(index, wearNow) {
   else panel(6);
 }
 function closePanel() {
+  stopRepeat();
   finishCraft();
   pickerScroll = null;
   viewJob = s.job;
@@ -857,12 +851,20 @@ function choose(job) {
   s.jobGear[job] = {};
   s.job = job;
   s.branch = s.jobBranches[job];
+  refreshSkills();
+  aim();
   panel(0);
 }
 function setBranch(index) {
   if (s.level < 30) return;
+  const plan = structuredClone(initialPlan(viewJob, index));
+  plan.configured = true;
+  s.trees[viewJob][index + 1] = plan;
   s.jobBranches[viewJob] = index;
-  if (viewJob === s.job) s.branch = index;
+  if (viewJob === s.job) {
+    s.branch = index;
+    refreshSkills();
+  }
   panel(0);
 }
 let activePart = 0;
@@ -1192,6 +1194,7 @@ function panel(i) {
     finishCraft();
   }
   if (i === 8) viewJob = s.job;
+  if (i === 2 && !same) startDraft(viewJob);
   page = i;
   if (i === 9) displayedBag = s.bag.slice();
   stat = recalc();
@@ -1237,13 +1240,14 @@ function panel(i) {
         ][viewJob] +
         "</small>",
     );
+    t += btn("职业技能", "panel(2)", true);
     if (s.level >= 30)
       t += card(
         "二转分支<br>" +
           branches[viewJob]
             .map((j, k) =>
               btn(
-                j + (k ? " · 吸血 +6% 生命 +160" : " · 攻击 +25%"),
+                j + " · " + branchSkills[viewJob][k][1],
                 "setBranch(" + k + ")",
                 k !== s.jobBranches[viewJob],
               ),
@@ -1287,42 +1291,7 @@ function panel(i) {
   }
   if (i === 9) t = picker(activePart);
   if (i === 1) t = bagPanel();
-  if (i === 2)
-    t =
-      card(
-        "技能点 <b>" +
-          s.sp +
-          "</b>　每级获得 1 点<br>强击 ×2（3 秒） · 爆发 ×5（10 秒）<br>药水恢复 50% 生命（5 秒），基础花费 15 金币。<br><small>两种模式都会自动普攻。全自动在技能就绪后释放，生命低于 35% 时喝药。半自动由你点按技能和药水。</small>",
-      ) +
-      [
-        "磨砺 · 攻击 +2",
-        "体魄 · 生命 +15",
-        "洞察 · 暴击 +2%",
-        "研习 · 经验 +2%",
-        "讨伐 · 首领伤害 +3%",
-        "寻宝 · 掉率 +2%",
-        "疾风 · 连击 +2%",
-        "汲取 · 吸血 +1%",
-      ]
-        .map((x, k) =>
-          card(
-            row(
-              x + "　Lv." + s.skills[k],
-              btn(
-                "＋",
-                "s.sp--;s.skills[" + k + "]++;panel(2)",
-                true,
-                !s.sp || s.skills[k] >= 10,
-              ),
-            ),
-          ),
-        )
-        .join("") +
-      btn(
-        "重置加点",
-        "s.sp+=s.skills.reduce((a,b)=>a+b,0);s.skills.fill(0);panel(2)",
-        true,
-      );
+  if (i === 2) t = skillPanel();
   if (i === 3)
     t =
       "<small>高于地图等级 10 级起经验逐步减少，高出 16 级后停止获得经验。挑战失败会返回草坡。</small>" +
@@ -1537,7 +1506,7 @@ let hx = 111,
   hy = 0,
   last = Date.now(),
   hiddenAt = 0;
-function impact(hit, crit, power) {
+function impact(hit, crit, power, mob) {
   let hitAt = performance.now();
   fx.push({
     x: mob.x,
@@ -1581,27 +1550,32 @@ function draw(t) {
       2,
       i % 3 ? "#fffbc389" : "#ffea75",
     );
-  for (let i = 0; i < 3; i++) {
-    let x =
-        mob.lane === i ? mob.x : [193, 43, 189][i] + Math.sin(t / 850 + i) * 11,
-      y = ledges[i][2] - 3,
-      big = boss && i === 0;
-    oval(x, y, 12, 2, "#19223d66");
+  for (const target of enemies) {
+    const x = target.x,
+      y = ledges[target.lane][2] - 3,
+      big = target.big;
+    oval(x, y, 10, 2, "#19223d66");
     c.save();
     c.translate(Math.round(x), y);
     if (big) c.scale(2, 2);
-    slime(0, 0, s.zone, Math.round(Math.sin(t / 250 + i)));
+    slime(0, 0, s.zone, Math.round(Math.sin(t / 250 + x)));
     c.restore();
-    if (i === mob.lane) {
-      let h = y - (big ? 48 : 24);
-      r(x - 14, h, 28, 4, ink);
-      r(x - 13, h + 1, Math.ceil((26 * mob.hp) / mob.max), 2, "#ff6565");
-      if (big || mob.elite) label(big ? "BOSS" : "精英", x, h - 3, gold);
+    const h = y - (big ? 48 : 24);
+    if (target === mob || target.hp < target.max) {
+      r(x - 10, h, 20, 4, ink);
+      r(
+        x - 9,
+        h + 1,
+        Math.ceil((18 * target.hp) / target.max),
+        2,
+        target.freeze > round ? "#7feaff" : "#ff6565",
+      );
     }
+    if (big || target.elite) label(big ? "BOSS" : "精英", x, h - 3, gold);
+    else if (target.mark > round) label("◆", x, h - 2, gold);
   }
-  let dir = mob.x < 120 ? -1 : 1,
-    tx = mob.x - dir * (s.job ? 50 : 31),
-    ty = ledges[mob.lane][2] - 3;
+  const { dir, x: tx, lane } = stance,
+    ty = ledges[lane][2] - 3;
   let moving = Math.abs(hx - tx) + Math.abs(hy - ty) > 2;
   hx += (tx - hx) * 0.115;
   hy += (ty - hy) * 0.115;
@@ -1620,10 +1594,12 @@ function draw(t) {
   c.restore();
   for (let j = 0; j < 4; j++)
     r(hx - 4 + j, y - 36 + j, 8 - j * 2, 1, "#ffde55");
-  fx = fx.filter((f) => t - f.t < 820);
+  drawCast(t);
+  if (combat.shield) label("盾 " + combat.shield, hx, y - 41, "#86faff");
+  fx = fx.filter((f) => t - f.t < 820).slice(-8);
   for (let f of fx) {
     let p = (t - f.t) / 820;
-    if (p < 0.28) {
+    if (p < 0.28 && f.power === 1) {
       let color = ["#fff5a0", "#eb9aff", "#aeff6d"][s.job];
       if (s.job === 0) {
         for (let k = 0; k < 15; k++) r(f.x - 15 + k, f.y + 20 - k, 3, 2, color);
@@ -1713,10 +1689,10 @@ window.addEventListener("pagehide", () => {
 setInterval(() => {
   if (!document.hidden && Date.now() - last >= 990) {
     last = Date.now();
-    if ([-1, 0, 1, 4, 6, 7, 9].includes(page)) {
+    if ([-1, 0, 1, 2, 4, 6, 7, 9].includes(page)) {
       const previousLevel = s.level;
       tick();
-      if (page === 0 && previousLevel !== s.level) panel(0);
+      if ([0, 2].includes(page) && previousLevel !== s.level) panel(page);
       else {
         hud();
         save();

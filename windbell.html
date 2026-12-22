@@ -446,6 +446,82 @@
       font: inherit;
       padding: 2cqw 0.7cqw;
     }
+    .talent,
+    .skillActions,
+    .branchTabs {
+      display: flex;
+      gap: 1.2cqw;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .talentName {
+      text-align: left;
+      flex: 1;
+      color: #fff2cf;
+      font-size: 3.6cqw;
+    }
+    .talentName small {
+      color: #7be3d6;
+    }
+    .talent b {
+      min-width: 10cqw;
+      text-align: center;
+    }
+    .step {
+      border-radius: 7px;
+      width: 9cqw;
+      height: 9cqw;
+      background: #34567a;
+      border: 1px solid #7494b4;
+      font-size: 4.5cqw;
+      touch-action: none;
+      user-select: none;
+      -webkit-touch-callout: none;
+    }
+    .upgrade {
+      color: #98e6ba;
+    }
+    .growth {
+      background: #0e1829;
+      max-height: 42cqw;
+      overflow: auto;
+      padding: 2cqw;
+      font-size: 3cqw;
+    }
+    .skillActions {
+      position: sticky;
+      bottom: 0;
+      padding: 2cqw 0;
+      background: #253047;
+      box-shadow: 0 -6px 10px #18243a;
+    }
+    .skillActions .action,
+    .branchTabs .action {
+      flex: 1;
+      padding: 2cqw 1cqw;
+      margin: 0.5cqw 0;
+    }
+    .skill em {
+      position: absolute;
+      bottom: -3.7cqw;
+      left: 50%;
+      transform: translateX(-50%);
+      font: 700 2.6cqw system-ui;
+      white-space: nowrap;
+    }
+    .skill b {
+      position: absolute;
+      top: -1.5cqw;
+      right: -1cqw;
+      border-radius: 5px;
+      background: #172139;
+      color: #ffdc70;
+      padding: 0 0.8cqw;
+      font-size: 2.8cqw;
+    }
+    .belt {
+      padding-bottom: 5cqw;
+    }
   </style>
   <canvas id="wall"></canvas>
   <main>
@@ -927,6 +1003,1061 @@ function icon(id) {
 
 </script>
   <script>
+// 职业顺序与 jobs 一致。每个分支保存完整方案，二转可向下补点。
+const skillNames = [
+  ["破甲斩", "回旋刃", "武器精通", "强健体魄", "迎击", "战斗意志"],
+  ["星火印", "霜星扩散", "法杖精通", "星光护体", "星印共鸣", "奥术专注"],
+  ["定弦箭", "贯风箭", "长弓精通", "轻盈步伐", "远瞄", "速射"],
+];
+const branchSkills = [
+  [
+    ["断峰斩", "裂地突进", "双手武器专精", "狂暴之心", "余势", "冲锋余震"],
+    ["震盾击", "守阵回旋", "盾牌专精", "坚壁", "反震", "铁壁回春"],
+  ],
+  [
+    ["雷火印", "天穹落雷", "雷霆精通", "蓄雷", "超载", "余电"],
+    ["引星术", "双星结界", "星灵精通", "星光祝福", "回响", "星核脉冲"],
+  ],
+  [
+    ["追风连射", "折返风矢", "风弦精通", "穿云", "顺风", "回旋加速"],
+    ["合猎令", "分路围猎", "伙伴精通", "野性本能", "并肩", "围猎追击"],
+  ],
+];
+const caps = [20, 20, 10, 10, 10, 10, 30, 30, 20, 20, 10, 10];
+const requirements = [
+  null,
+  null,
+  null,
+  null,
+  null,
+  null,
+  [0, 10],
+  [1, 10],
+  [2, 5],
+  [5, 5],
+  [7, 10],
+  [7, 15],
+];
+const emptyBuild = () => ({
+  points: Array(12).fill(0),
+  original: [false, false],
+});
+function budget(level) {
+  return [
+    Math.max(0, Math.min(20, level - 9)) * 3,
+    Math.max(0, level - 29) * 3,
+  ];
+}
+function remaining(build, level) {
+  const [first, second] = budget(level);
+  const sum = (n, v) => n + v;
+  const left = first - build.points.slice(0, 6).reduce(sum, 0);
+  return [
+    Math.max(0, left),
+    second + Math.min(0, left) - build.points.slice(6).reduce(sum, 0),
+  ];
+}
+function legal(build, level, branch) {
+  if (
+    (build?.configured !== undefined &&
+      typeof build.configured !== "boolean") ||
+    !Array.isArray(build?.points) ||
+    build.points.length !== 12 ||
+    !Array.isArray(build.original) ||
+    build.original.length !== 2 ||
+    !build.original.every((x) => typeof x === "boolean")
+  )
+    return false;
+  return (
+    build.points.every((v, i) => {
+      const req = requirements[i];
+      return (
+        Number.isInteger(v) &&
+        v >= 0 &&
+        v <= caps[i] &&
+        (!v || !req || (branch >= 0 && build.points[req[0]] >= req[1]))
+      );
+    }) && remaining(build, level)[1] >= 0
+  );
+}
+function validTrees(v) {
+  return (
+    Array.isArray(v.trees) &&
+    v.trees.length === 3 &&
+    v.trees.every(
+      (row) =>
+        Array.isArray(row) &&
+        row.length === 3 &&
+        row.every((b, t) => legal(b, v.level, t - 1)),
+    )
+  );
+}
+function migrateTrees(v) {
+  if (!v.trees)
+    v.trees = Array.from({ length: 3 }, () => [
+      emptyBuild(),
+      emptyBuild(),
+      emptyBuild(),
+    ]);
+  delete v.skills;
+  delete v.sp;
+}
+// A deliberately reset branch must stay empty when selected again.
+function initialPlan(job, branch) {
+  const build = s.trees[job][branch + 1];
+  return branch < 0 || build.configured || build.points.some(Boolean)
+    ? build
+    : s.trees[job][0];
+}
+function currentBuild(job = s.job) {
+  return s.trees[job][s.jobBranches[job] + 1];
+}
+function skillLabel(j, b, i) {
+  return i < 6 ? skillNames[j][i] : branchSkills[j][b][i - 6];
+}
+function recommended(level, branch) {
+  const build = emptyBuild(),
+    p = build.points;
+  const fill = (i, goal) => {
+    const reserve = remaining(build, level);
+    p[i] += Math.min(goal - p[i], reserve[i < 6 ? 0 : 1]);
+  };
+  for (const [i, n] of [
+    [1, 1],
+    [0, 1],
+    [1, 10],
+    [0, 10],
+    [2, 5],
+    [5, 5],
+    [1, 20],
+    [2, 10],
+    [4, 10],
+    [5, 10],
+  ])
+    fill(i, n);
+  if (branch >= 0)
+    for (const [i, n] of [
+      [7, 1],
+      [6, 1],
+      [7, 15],
+      [10, 5],
+      [11, 5],
+      [7, 30],
+      [6, 15],
+      [8, 15],
+      [9, 10],
+      [10, 10],
+      [11, 10],
+      [6, 30],
+    ])
+      fill(i, n);
+  return build;
+}
+const effects = [
+  [
+    "破甲 5 秒，受到伤害 +20%",
+    "Lv.10 命中获盾，Lv.20 追加半伤旋斩",
+    "残血目标伤害 ×1.5，保留破甲",
+    "冲到最远命中点，失去旋斩护盾",
+    "破甲并格挡下次攻击的 60%",
+    "每命中一只，获得 3% 生命护盾",
+  ],
+  [
+    "留下星印 6 秒",
+    "Lv.10 跨层，Lv.15 冻结，Lv.20 击杀冰爆",
+    "附加星印，学习蓄雷后积蓄电荷",
+    "消耗电荷，对全屏落雷",
+    "星灵追加 70% 伤害，保留星印",
+    "脚下和另一层各释放一个星核",
+  ],
+  [
+    "标记 6 秒，穿透触发额外伤害",
+    "Lv.10 延长射程，Lv.20 每穿一只增伤 8%",
+    "三箭集火，显示总倍率，末箭标记",
+    "去程穿透，回程追加 85%",
+    "标记并指挥伙伴追加 130%",
+    "同层穿透，伙伴从另一层夹击",
+  ],
+];
+function activeSpec(j, b, slot, build = currentBuild(j)) {
+  const p = build.points;
+  const advanced = b >= 0 && p[slot + 6] > 0 && !build.original[slot];
+  const i = slot + (advanced ? 6 : 0),
+    n = p[i];
+  if (!n)
+    return slot
+      ? {
+          name: "爆发",
+          shape: "溅射",
+          range: 32,
+          count: 3,
+          power: 140,
+          cd: 10,
+          slot,
+        }
+      : {
+          name: "强击",
+          shape: "单体",
+          range: 240,
+          count: 1,
+          power: 200,
+          cd: 3,
+          slot,
+        };
+  const step = Math.floor(n / 5),
+    tier = advanced ? b + 1 : 0;
+  const id = tier * 2 + slot;
+  const spec = [
+    [
+      ["近身", 34, 1, 200 + 2 * n, 3],
+      [
+        "环身",
+        [36, 40, 48, 54, 60][step],
+        3 + step,
+        n === 1 ? 100 : 100 + 4 * n,
+        n >= 15 ? 5 : 6,
+      ],
+      ["近身", 38, 1, 240 + 4 * n, 3],
+      ["突进", 125, 5 + Math.floor(n / 10), 160 + 3 * n, 6],
+      ["近身", 34, 1, 180 + 3 * n, 4],
+      ["环身", 62, 6 + Math.floor(n / 10), 145 + 3 * n, 6],
+    ],
+    [
+      ["锁定", 145, 1, 200 + 2 * n, 3],
+      ["星环", n < 5 ? 48 : n < 10 ? 62 : 86, 3 + step, 95 + 4 * n, 7],
+      ["锁定", 170, 1, 220 + 4 * n, 3],
+      ["全屏", 240, 14, 155 + 3 * n, 15],
+      ["锁定", 145, 1, 190 + 4 * n, 3],
+      ["双星", 47, 6 + Math.floor(n / 10), 120 + 3 * n, 8],
+    ],
+    [
+      ["锁定", 200, 1, 200 + 2 * n, 3],
+      ["直线", n < 10 ? 142 : 185, Math.min(6, 3 + step), 100 + 4 * n, 5],
+      ["锁定", 220, 1, 240 + 4 * n, 3],
+      ["直线", 230, 6 + Math.floor(n / 10), 125 + 3 * n, 6],
+      ["锁定", 200, 1, 180 + 3 * n, 4],
+      ["分路", 190, 6 + Math.floor(n / 10), 130 + 3 * n, 7],
+    ],
+  ][j][id];
+  let [shape, range, count, power, cd] = spec;
+  if (advanced)
+    power = Math.round(power * (1 + Math.max(0, p[slot] - 10) / 100));
+  return {
+    name: skillLabel(j, b, i),
+    shape,
+    range,
+    count,
+    power,
+    cd,
+    slot,
+    n,
+    id,
+    advanced,
+    effect: effects[j][id],
+  };
+}
+function passiveText(j, b, i, n) {
+  if (i === 2) return "攻击 +" + n * 2;
+  if (i === 3)
+    return ["生命 +" + n * 15, "受到伤害 −" + n + "%", "暴击 +" + n * 2 + "%"][
+      j
+    ];
+  if (i === 4)
+    return [
+      "每第三次普攻拉近两只怪 " + (12 + n) + " 距离",
+      "群攻引爆星印追加 " + (80 + n * 10) + "%，冷却 −1 秒",
+      "距离 ≥80 增伤 " + n * 2 + "%",
+    ][j];
+  if (i === 5)
+    return j === 1 ? "主动伤害 +" + n * 2 + "%" : "普攻速度 +" + n * 3 + "%";
+  return [
+    [
+      [
+        "双手剑攻击 +" + n * 2,
+        "暴击 +" + n + "%",
+        "突进击杀两只，断峰斩冷却 −" + (n * 3) / 10 + " 秒",
+        "突进追加 " + n * 6 + "% 余震",
+      ],
+      [
+        "持盾减伤 +" + n + "%",
+        "生命 +" + n * 12,
+        "护盾存在时每秒反震 " + n * 6 + "%，至多三只",
+        "守阵回旋命中时恢复 " + n + "% 生命",
+      ],
+    ],
+    [
+      [
+        "攻击 +" + n * 2,
+        "最多三层电荷，每层落雷 +" + (5 + n) + "% 普攻伤害",
+        "满电落雷额外增伤 " + n * 3 + "%",
+        "落雷后雷火印冷却 −" + (n * 3) / 10 + " 秒",
+      ],
+      [
+        "攻击 +" + n * 2,
+        "生命 +" + n * 10,
+        "结界命中恢复 " + n + "% 生命，圣典额外 +3%",
+        "结界一秒后再造成 " + n * 10 + "% 伤害",
+      ],
+    ],
+    [
+      [
+        "攻击 +" + n * 2,
+        "暴击伤害 +" + n * 2 + "%",
+        "折返命中三只，下次连射追加 " + n * 10 + "%",
+        "折返命中三只，连射冷却 −" + (n * 3) / 10 + " 秒",
+      ],
+      [
+        "伙伴伤害 +" + n * 3 + "%",
+        "暴击 +" + n + "%",
+        "每两秒伙伴攻击其他层，造成 " + (40 + n * 5) + "%",
+        "围猎命中标记目标追加 " + n * 15 + "%",
+      ],
+    ],
+  ][j][b][i - 8];
+}
+let draft,
+  editJob,
+  editBranch,
+  showSecond,
+  expanded = -1,
+  repeatTimer;
+function startDraft(job, branch = s.jobBranches[job], second = branch >= 0) {
+  editJob = job;
+  editBranch = branch;
+  showSecond = second;
+  draft = structuredClone(initialPlan(job, branch));
+  expanded = -1;
+}
+function switchDraft(job, branch) {
+  if (
+    JSON.stringify(draft) !==
+      JSON.stringify(initialPlan(editJob, editBranch)) &&
+    !confirm("放弃尚未确认的加点？")
+  )
+    return;
+  startDraft(job, branch);
+  panel(2);
+  $("sheet").scrollTop = 0;
+}
+function pointAllowed(i, amount) {
+  const p = draft.points;
+  p[i] += amount;
+  const ok = legal(draft, s.level, editBranch);
+  p[i] -= amount;
+  return ok;
+}
+function adjust(i, amount) {
+  if (page !== 2 || !pointAllowed(i, amount)) return stopRepeat();
+  draft.points[i] += amount;
+  if (
+    i >= 6 &&
+    i <= 7 &&
+    (draft.points[i] === 0 || (amount > 0 && draft.points[i] === 1))
+  )
+    draft.original[i - 6] = false;
+  panel(2);
+}
+function stopRepeat() {
+  clearTimeout(repeatTimer);
+}
+document.addEventListener("pointerup", stopRepeat);
+document.addEventListener("pointercancel", stopRepeat);
+window.addEventListener("blur", stopRepeat);
+function holdPoint(e, i, amount) {
+  if (e.button !== 0) return;
+  stopRepeat();
+  function again() {
+    if (page !== 2 || !pointAllowed(i, amount)) return;
+    adjust(i, amount);
+    repeatTimer = setTimeout(again, 105);
+  }
+  repeatTimer = setTimeout(again, 430);
+}
+function applyDraft() {
+  if (!legal(draft, s.level, editBranch)) return;
+  draft.configured = true;
+  s.trees[editJob][editBranch + 1] = structuredClone(draft);
+  if (editJob === s.job && editBranch === s.branch) {
+    refreshSkills();
+    aim();
+  }
+  panel(2);
+  toast("已保存 · " + (branches[editJob][editBranch] || jobs[editJob]));
+}
+function skillInfo(i, n) {
+  if (!n) return "未学习";
+  if (i !== 0 && i !== 1 && i !== 6 && i !== 7)
+    return passiveText(editJob, editBranch, i, n);
+  const copy = structuredClone(draft);
+  copy.points[i] = n;
+  copy.original[i % 6] = i < 6;
+  const a = activeSpec(editJob, editBranch, i % 6, copy);
+  return (
+    a.power +
+    "% · " +
+    a.shape +
+    (a.shape === "全屏" ? "" : " " + a.range) +
+    " · " +
+    a.count +
+    " 只 · " +
+    a.cd +
+    " 秒"
+  );
+}
+function skillRow(i) {
+  const n = draft.points[i],
+    req = requirements[i],
+    active = i % 6 < 2;
+  const locked = req && draft.points[req[0]] < req[1];
+  const adjustBtn = (text, amount) =>
+    '<button class="step" ' +
+    (pointAllowed(i, amount) ? "" : "disabled") +
+    ' onpointerdown="holdPoint(event,' +
+    i +
+    "," +
+    amount +
+    ')" onclick="adjust(' +
+    i +
+    "," +
+    amount +
+    ')">' +
+    text +
+    "</button>";
+  const label = skillLabel(editJob, editBranch, i);
+  let info = locked
+    ? "需 " + skillLabel(editJob, editBranch, req[0]) + " Lv." + req[1]
+    : skillInfo(i, n || 1);
+  if (!locked && n === 0) info = "Lv.1　" + info;
+  if (req && !locked && n)
+    info += " · 需" + skillLabel(editJob, editBranch, req[0]) + req[1] + "级";
+  let html =
+    '<div class="talent"><button class="talentName" onclick="expanded=expanded===' +
+    i +
+    "?-1:" +
+    i +
+    ';panel(2)"><small>' +
+    (["单体", "群攻"][i % 6] || "被动") +
+    "</small> " +
+    label +
+    " " +
+    (expanded === i ? "▴" : "▾") +
+    "</button>" +
+    adjustBtn("−", -1) +
+    "<b>" +
+    n +
+    "/" +
+    caps[i] +
+    "</b>" +
+    adjustBtn("＋", 1) +
+    "</div><small>" +
+    info +
+    "</small>";
+  if (n > 0 && n < caps[i])
+    html +=
+      '<br><small class="upgrade">下一级　' + skillInfo(i, n + 1) + "</small>";
+  if (i >= 6 && active && n)
+    html +=
+      "<br>" +
+      btn(
+        draft.original[i - 6]
+          ? "改用" + label
+          : "改用" + skillNames[editJob][i - 6],
+        "draft.original[" +
+          (i - 6) +
+          "]=!draft.original[" +
+          (i - 6) +
+          "];panel(2)",
+        true,
+      );
+  if (expanded === i) {
+    if (active)
+      html +=
+        "<p>" +
+        effects[editJob][i < 6 ? i : 2 + 2 * editBranch + i - 6] +
+        (i >= 6 ? "。前置技能超过 10 级后每级加成 1%。" : "") +
+        "</p>";
+    html +=
+      '<div class="growth">' +
+      Array.from(
+        { length: caps[i] },
+        (_, k) =>
+          '<div class="' +
+          (n === k + 1 ? "gold" : "") +
+          '">Lv.' +
+          (k + 1) +
+          "　" +
+          skillInfo(i, k + 1) +
+          "</div>",
+      ).join("") +
+      "</div>";
+  }
+  return card(html);
+}
+function skillPanel() {
+  const [a, b] = remaining(draft, s.level);
+  const current = editJob === s.job && editBranch === s.branch;
+  let t =
+    '<div class="profession">' +
+    jobs
+      .map((j, k) => btn(j, "switchDraft(" + k + ")", k !== editJob))
+      .join("") +
+    "</div>";
+  if (s.level >= 30)
+    t +=
+      '<div class="branchTabs">' +
+      branches[editJob]
+        .map((j, k) =>
+          btn(j, "switchDraft(editJob," + k + ")", editBranch !== k),
+        )
+        .join("") +
+      "</div>";
+  t +=
+    "<small>" +
+    (current ? "当前出战" : "仅编辑配点，不切换出战") +
+    " · Lv.10 起每级 3 SP · 可免费重置</small>";
+  if (s.level < 10)
+    t += card("Lv.10 开放加点，当前使用强击和范围爆发。可点技能名预览成长。");
+  if (s.level >= 30 && editBranch < 0)
+    t += card("在角色页选择二转分支后生效。可先点上方分支预配。");
+  t +=
+    '<div class="branchTabs">' +
+    btn(
+      "一转 · " + a + " SP",
+      "showSecond=false;expanded=-1;panel(2)",
+      showSecond,
+    ) +
+    btn(
+      "二转 · " + b + " SP",
+      "showSecond=true;expanded=-1;panel(2)",
+      !showSecond,
+      editBranch < 0,
+    ) +
+    "</div>";
+  const preview = [0, 1].map(
+    (i) => activeSpec(editJob, editBranch, i, draft).name,
+  );
+  t +=
+    '<div class="row"><small>生效预览</small><b>' +
+    preview.join("　＋　") +
+    "</b></div>";
+  t += "<small>点名称看成长 · 长按加减 · 二转 SP 可补一转</small>";
+  if (editBranch >= 0 && !current)
+    t +=
+      "<br><small>确认只保存方案，去角色页选择「" +
+      branches[editJob][editBranch] +
+      "」出战。</small>";
+  for (let k = 0; k < 6; k++) t += skillRow(k + (showSecond ? 6 : 0));
+  t +=
+    '<div class="skillActions">' +
+    btn("重置", "draft=emptyBuild();panel(2)", true) +
+    btn(
+      "推荐",
+      "draft=recommended(s.level,editBranch);panel(2)",
+      true,
+      s.level < 10,
+    ) +
+    btn("取消", "startDraft(editJob,editBranch,showSecond);panel(2)", true) +
+    btn("确认加点", "applyDraft()", false, s.level < 10) +
+    "</div>";
+  return t;
+}
+
+</script>
+  <script>
+// Logical positions share the scene's 240-unit coordinate system.
+const populations = [
+  [[38, 121, 167, 208], [49], [187]],
+  [[18, 49, 110, 135, 160, 185, 212], [28, 68], [183]],
+  [
+    [25, 69, 154, 202],
+    [16, 44, 74],
+    [155, 184, 217],
+  ],
+  [
+    [29, 53, 78, 104, 129, 157, 187, 213],
+    [36, 70],
+    [155, 189],
+  ],
+  [
+    [22, 70, 173, 218],
+    [14, 39, 65, 88],
+    [151, 176, 201, 226],
+  ],
+  [
+    [17, 44, 71, 107, 139, 174, 202, 227],
+    [20, 50, 80],
+    [154, 187, 217],
+  ],
+];
+let enemies = [],
+  slots = [],
+  stance,
+  combat,
+  actions,
+  round = 0,
+  nextWave = 0,
+  normalKills = 0;
+const heightOf = [0, 49, 78];
+const distance = (a, b) =>
+  Math.hypot(a.x - b.x, heightOf[a.lane] - heightOf[b.lane]);
+function refreshSkills() {
+  const now = Date.now();
+  actions = [0, 1].map((i) => activeSpec(s.job, s.branch, i));
+  actions.forEach((a, i) => {
+    const duration = a.cd * 1000;
+    if (duration !== durations[i]) {
+      if (cd[i] > now)
+        cd[i] =
+          now + Math.ceil(Math.min(1, (cd[i] - now) / durations[i]) * duration);
+      durations[i] = duration;
+    }
+  });
+  combat = {
+    shield: 0,
+    until: 0,
+    guard: 0,
+    charge: 0,
+    speed: 0,
+    swings: 0,
+    follow: 0,
+    pulse: null,
+    wait: 0,
+  };
+  for (const m of enemies) {
+    m.mark = 0;
+    m.freeze = 0;
+  }
+}
+function makeEnemy(point, big = false, elite = false) {
+  const z = s.zone;
+  const max = (30 + levels[z] * 6 + z * z * 28) * (big ? 10 : elite ? 2 : 1);
+  return { ...point, hp: max, max, big, elite, mark: 0, freeze: 0 };
+}
+function spawn(big = false) {
+  boss = big;
+  round = 0;
+  nextWave = 0;
+  normalKills = 0;
+  slots = populations[s.zone].flatMap((xs, lane) =>
+    xs.map((x) => ({ lane, x, id: lane * 1000 + x })),
+  );
+  enemies = big
+    ? [makeEnemy({ lane: 0, x: 160, id: -1 }, true)]
+    : slots.map((p) => makeEnemy(p));
+  mob = enemies[0];
+  refreshSkills();
+  aim();
+}
+function replenish() {
+  if (boss || (round < nextWave && enemies.length)) return;
+  const z = s.zone,
+    period = [3, 4, 3, 4, 3, 6][z];
+  nextWave = round + period;
+  const priority =
+    z === 4 ? (round % 2 ? 1 : 2) : z === 2 ? Math.floor(round / 3) % 3 : 0;
+  const empty = slots.filter((p) => !enemies.some((m) => m.id === p.id));
+  empty.sort(
+    (a, b) =>
+      (a.last ?? 0) - (b.last ?? 0) ||
+      Number(b.lane === priority) - Number(a.lane === priority),
+  );
+  for (const p of empty.slice(0, [2, 4, 3, 4, 3, 7][z])) {
+    const elite = normalKills >= 10 && !enemies.some((m) => m.elite);
+    if (elite) normalKills -= 10;
+    p.last = round;
+    enemies.push(makeEnemy(p, false, elite));
+  }
+}
+function aim() {
+  if (!enemies.length) {
+    mob = null;
+    return;
+  }
+  const priority = (m) =>
+    Number(m.big) * 100 +
+    Number(m.elite) * 20 +
+    Number(m.lane === mob?.lane) * 4 +
+    Number(s.job === 2 && m.mark > round) * 10;
+  mob = enemies.reduce(
+    (best, m) => (priority(m) > priority(best) ? m : best),
+    enemies[0],
+  );
+  const [lo, hi] = [
+    [10, 230],
+    [10, 86],
+    [151, 230],
+  ][mob.lane];
+  let dir = mob.x < (lo + hi) / 2 ? -1 : 1;
+  let x =
+    s.job === 2
+      ? dir > 0
+        ? lo
+        : hi
+      : clamp(mob.x - dir * (s.job === 1 ? 44 : 25), lo, hi);
+  if (s.job === 2) {
+    const reach = Math.min(
+      actions[0].range,
+      actions[1].shape === "直线" ? actions[1].range : 200,
+    );
+    x = clamp(mob.x - dir * reach, lo, hi);
+  }
+  if (actions[1].shape === "突进") {
+    const count = (from, d) =>
+      enemies.filter(
+        (m) =>
+          m.lane === mob.lane &&
+          (m.x - from) * d >= 0 &&
+          (m.x - from) * d <= 125,
+      ).length;
+    const left = clamp(mob.x - 22, lo, hi),
+      right = clamp(mob.x + 22, lo, hi);
+    dir = count(left, 1) >= count(right, -1) ? 1 : -1;
+    x = dir > 0 ? left : right;
+  }
+  stance = { x, lane: mob.lane, dir };
+}
+function targets(a) {
+  if (!mob) return [];
+  const same = enemies.filter((m) => m.lane === stance.lane);
+  const other = enemies.filter((m) => m.lane !== stance.lane);
+  const nearest = (list) =>
+    list.sort((x, y) => distance(x, stance) - distance(y, stance));
+  const forward = (m) => (m.x - stance.x) * stance.dir;
+  switch (a.shape) {
+    case "全屏":
+      return enemies.slice(0, a.count);
+    case "直线":
+    case "突进":
+    case "分路": {
+      const ray = same
+        .filter((m) => forward(m) >= 0 && forward(m) <= a.range)
+        .sort((x, y) => forward(x) - forward(y));
+      if (a.shape !== "分路") return ray.slice(0, a.count);
+      const lane = other.sort(
+        (x, y) =>
+          other.filter((m) => m.lane === y.lane).length -
+          other.filter((m) => m.lane === x.lane).length,
+      )[0]?.lane;
+      return ray
+        .slice(0, Math.ceil(a.count / 2))
+        .concat(
+          other
+            .filter((m) => m.lane === lane)
+            .slice(0, Math.floor(a.count / 2)),
+        );
+    }
+    case "溅射":
+      return [
+        mob,
+        ...enemies.filter((m) => m !== mob && distance(m, mob) <= a.range),
+      ].slice(0, a.count);
+    case "环身":
+    case "星环": {
+      const pool = a.shape === "环身" || a.n < 10 ? same : enemies;
+      return nearest(pool.filter((m) => distance(m, stance) <= a.range)).slice(
+        0,
+        a.count,
+      );
+    }
+    case "双星": {
+      const density = (p) =>
+        other.filter((m) => distance(p, m) <= a.range).length;
+      const anchor = other.sort((x, y) => density(y) - density(x))[0];
+      return enemies
+        .filter(
+          (m) =>
+            distance(m, stance) <= a.range ||
+            (anchor && distance(m, anchor) <= a.range),
+        )
+        .slice(0, a.count);
+    }
+    default:
+      return distance(stance, mob) <= a.range ? [mob] : [];
+  }
+}
+function damage(m, percent, mult = 1) {
+  if (m.hp <= 0) return 0;
+  const { a, atk } = stat,
+    p = currentBuild().points;
+  const crit = pick(100) < 8 + a[2];
+  if (s.job === 0 && m.mark > round) mult *= 1.2;
+  if (s.job === 2 && Math.abs(m.x - stance.x) >= 80) mult *= 1 + p[4] * 0.02;
+  const hit = Math.ceil(
+    (((atk + a[15] + (s.job === 1 && s.level >= 10 ? 5 : 0)) *
+      (0.9 + Math.random() * 0.2) *
+      percent) /
+      100) *
+      mult *
+      (crit ? 1.6 + a[14] / 100 : 1) *
+      (1 + (m.big ? a[6] : m.elite ? a[17] : 0) / 100),
+  );
+  const applied = Math.min(hit, m.hp);
+  m.hp -= hit;
+  if (!offline) impact(hit, crit, percent / 100, m);
+  return applied;
+}
+function settle() {
+  const dead = enemies.filter((m) => m.hp <= 0);
+  if (!dead.length) return;
+  enemies = enemies.filter((m) => m.hp > 0);
+  for (const m of dead) {
+    if (!m.big && !m.elite) normalKills++;
+    reward(m);
+  }
+  if (dead.some((m) => m.big)) {
+    spawn();
+    return;
+  }
+  if (!enemies.length) replenish();
+  if (!enemies.includes(mob)) aim();
+}
+function strike(action, now) {
+  const p = currentBuild().points,
+    j = s.job,
+    b = s.branch,
+    c = combat;
+  const list = action ? targets(action) : [mob];
+  if (!list.length || !mob) return false;
+  const { shape, power = 100, slot = -1, id = -1, n = 0 } = action || {};
+  if (action && !offline) showCast(action, list);
+  const combo = pick(100) < stat.a[9] ? 2 : 1;
+  let total = 0,
+    bonus = 0,
+    delay = 0;
+  if (slot === -1 && j === 0 && p[4] && ++c.swings % 3 === 0) {
+    for (const m of enemies
+      .filter((m) => m.lane === stance.lane && !m.big)
+      .sort((x, y) => distance(x, stance) - distance(y, stance))
+      .slice(0, 2))
+      m.x += clamp(stance.x - m.x, -12 - p[4], 12 + p[4]);
+  }
+  if (shape === "全屏") {
+    bonus = c.charge * (5 + p[9]);
+    if (c.charge === 3) bonus += power * p[10] * 0.03;
+    c.charge = 0;
+    cd[0] = Math.max(0, cd[0] - p[11] * 300);
+  }
+  for (const [i, m] of list.entries()) {
+    let amount = power + bonus;
+    if (slot === 1 && j === 1 && p[4] && m.mark > round) {
+      amount += 80 + 10 * p[4];
+      delay = 1000;
+      m.mark = 0;
+      if (b === 0 && p[9]) c.charge = Math.min(3, c.charge + 1);
+    }
+    if (j === 0) {
+      if (id === 2 && m.hp <= m.max * 0.35) amount *= 1.5;
+      if (id === 1 && n >= 20) amount *= 1.5;
+      if (id === 3) amount += p[11] * 6;
+    } else if (j === 1) {
+      if (id === 4) amount += 70;
+      if (id === 1 && n >= 15) m.freeze = round + (m.big ? 0 : 2);
+      if (slot >= 0) amount *= 1 + p[5] * 0.02;
+    } else {
+      if (slot === 1 && m.mark > round) {
+        amount += 120 + (id === 5 ? p[11] * 15 : 0);
+        m.mark = 0;
+      }
+      if (id === 1 && n >= 20) amount *= 1 + i * 0.08;
+      if (id === 2) {
+        amount += c.follow;
+        c.follow = 0;
+      }
+      if (id === 3) amount += 85;
+      if (id === 4) amount += 130 * (1 + p[8] * 0.03);
+      if (id === 5 && (m.lane !== stance.lane || m.big))
+        amount += 155 * (1 + p[8] * 0.03) - (m.big ? 0 : power);
+    }
+    if (j === 2 && id === 2) {
+      for (let arrow = 0; arrow < 3 && m.hp > 0; arrow++)
+        total += damage(m, amount / 3, combo);
+    } else total += damage(m, amount, combo);
+    if (slot === 0 && n) m.mark = round + (j === 0 ? 5 : 6);
+  }
+  if (j === 0) {
+    if (id === 4) c.guard = round + 4;
+    if ((id === 1 && n >= 10) || id === 5) {
+      c.shield = Math.ceil(list.length * stat.hp * (id === 5 ? 0.03 : 0.02));
+      c.until = round + 3 + Number(id === 5 && !!s.wear[9]);
+      if (id === 5) s.hp += Math.floor((stat.hp * p[11]) / 100);
+    }
+    if (id === 3) {
+      stance.x = list[list.length - 1].x;
+      if (list.filter((m) => m.hp <= 0).length >= 2)
+        cd[0] = Math.max(0, cd[0] - 300 * p[10]);
+    }
+  } else if (j === 1) {
+    if (id === 2 && p[9]) c.charge = Math.min(3, c.charge + 1);
+    if (id === 5) {
+      if (p[10])
+        s.hp += Math.floor(
+          (stat.hp *
+            (p[10] + (s.wear[9] && def(s.wear[9]).kind === "治疗" ? 3 : 0))) /
+            100,
+        );
+      if (p[11]) c.pulse = { list, power: p[11] * 10 };
+    }
+    if (id === 1 && n >= 20)
+      for (const m of list.filter((m) => m.hp <= 0))
+        for (const t of enemies) if (distance(m, t) <= 32) damage(t, 45);
+  } else if (id === 3 && list.length >= 3) {
+    c.follow = p[10] * 10;
+    cd[0] = Math.max(0, cd[0] - p[11] * 300);
+  }
+  s.hp = Math.min(
+    stat.hp,
+    s.hp +
+      Math.floor(Math.min((total * stat.a[7]) / 100, stat.hp * 0.08)) +
+      stat.a[16] +
+      2,
+  );
+  if (slot >= 0) cd[slot] = now + durations[slot] - delay;
+  settle();
+  return true;
+}
+function tick(now = Date.now()) {
+  round++;
+  replenish();
+  aim();
+  if (s.auto && s.hp < stat.hp * 0.35) useSkill(2, now);
+  const c = combat,
+    p = currentBuild().points;
+  if (c.pulse) {
+    for (const t of c.pulse.list) damage(t, c.pulse.power);
+    c.pulse = null;
+    settle();
+  }
+  if (s.job === 2 && s.branch === 1 && p[10] && round % 2 === 0)
+    damage(
+      enemies.find((m) => m.lane !== stance.lane) || mob,
+      (40 + p[10] * 5) * (1 + p[8] * 0.03),
+    );
+  if (c.until <= round) c.shield = 0;
+  if (c.shield && s.job === 0 && s.branch === 1 && p[10]) {
+    for (const t of enemies
+      .filter((m) => distance(m, stance) <= 34)
+      .slice(0, 3))
+      damage(t, p[10] * 6);
+  }
+  settle();
+  strike(null, now);
+  c.speed += s.job === 1 ? 0 : p[5] * 3;
+  if (c.speed >= 100) {
+    c.speed -= 100;
+    strike(null, now);
+  }
+  if (s.auto) {
+    useSkill(0, now);
+    if (now >= cd[1]) {
+      const enough =
+        targets(actions[1]).length >=
+        (actions[1].shape === "全屏" ? 6 : actions[1].count === 3 ? 2 : 3);
+      if (boss || enough || ++c.wait >= 3) {
+        useSkill(1, now);
+        c.wait = 0;
+      }
+    }
+  }
+  if (round % 2 === 0) {
+    const attackers = enemies
+      .filter(
+        (m) =>
+          m.freeze <= round &&
+          (m.big || (m.lane === stance.lane && distance(m, stance) <= 26)),
+      )
+      .slice(0, 2);
+    for (const m of attackers) {
+      let hit = Math.max(
+        1,
+        Math.floor((2 + s.zone * 6) * (m.big ? 2 : 1) * (1 - stat.block)) -
+          stat.a[19],
+      );
+      if (c.guard > round) {
+        hit = Math.ceil(hit * 0.4);
+        c.guard = 0;
+      }
+      const absorb = Math.min(c.shield, hit);
+      c.shield -= absorb;
+      s.hp -= hit - absorb;
+    }
+  }
+  if (s.hp <= 0) {
+    s.hp = stat.hp;
+    s.zone = 0;
+    spawn();
+    log("体力耗尽，已返回草坡休息");
+  } else if (s.auto && s.hp < stat.hp * 0.35) useSkill(2, now);
+}
+
+let castEffects = [];
+function showCast(action, list) {
+  const start = performance.now();
+  castEffects.push({
+    start,
+    action,
+    job: s.job,
+    from: { ...stance },
+    hits: list.map(({ x, lane }) => ({ x, lane })),
+  });
+}
+function drawCast(time) {
+  castEffects = castEffects.filter((f) => time - f.start < 460);
+  for (const { start, action, job, from, hits } of castEffects) {
+    const p = clamp((time - start) / 460, 0, 1);
+    const y = ledges[from.lane][2] - 15;
+    c.save();
+    c.globalAlpha = 1 - p * p;
+    if (action.shape === "环身" || action.shape === "星环") {
+      const radius = action.range * (0.25 + 0.75 * Math.sin((p * Math.PI) / 2));
+      c.strokeStyle = job === 1 ? "#bbfcff" : "#ffdd89";
+      c.lineWidth = 2;
+      c.beginPath();
+      c.ellipse(
+        from.x,
+        y,
+        radius,
+        job === 1 && action.n >= 10 ? radius : 13,
+        0,
+        0,
+        Math.PI * 2,
+      );
+      c.stroke();
+    } else if (action.shape === "全屏") {
+      for (const t of hits) {
+        const end = ledges[t.lane][2] - 10;
+        line(t.x + 7, end - 62, t.x - 4, end - 32, 2, "#9bcaff");
+        line(t.x - 4, end - 32, t.x + 3, end - 32, 2, "#dfefff");
+        line(t.x + 3, end - 32, t.x, end, 2, "#fffdda");
+      }
+    } else {
+      for (const t of hits) {
+        const ty = ledges[t.lane][2] - 13;
+        const x0 =
+          action.shape === "分路" && t.lane !== from.lane ? t.x - 14 : from.x;
+        const y0 = action.shape === "双星" || action.shape === "分路" ? ty : y;
+        if (action.shape === "双星") oval(t.x, ty, 8, 8, "#98e6ff");
+        else {
+          const end =
+            job === 2 && action.id === 3
+              ? 1 - Math.abs(2 * p - 1)
+              : Math.min(1, p * 4);
+          line(
+            x0,
+            y0,
+            x0 + (t.x - x0) * end,
+            y0 + (ty - y0) * end,
+            2,
+            ["#ffb553", "#ac90ff", "#86f5dc"][job],
+          );
+        }
+      }
+    }
+    c.restore();
+  }
+}
+
+</script>
+  <script>
 const jobs = ["战士", "法师", "弓手"],
   branches = [
     ["狂刃战士", "盾卫骑士"],
@@ -995,13 +2126,12 @@ let s = data || {
   ore: 0,
   kills: 0,
   won: [],
-  sp: 0,
-  skills: [0, 0, 0, 0, 0, 0, 0, 0],
   auto: true,
   filter: 0,
   hat: true,
   time: Date.now(),
 };
+migrateTrees(s);
 s.keepCount ??= 3;
 // Merge retired 40% rolls into 70% rolls within the same equipment category.
 if (s.scroll.length === 12) {
@@ -1165,34 +2295,43 @@ function statsFor(wear, job = s.job) {
     if (count >= 2) atk += 10;
     if (count >= 3) a[2] += 10;
   }
-  let trained = s.level >= 10,
-    advanced = branch >= 0;
-  atk += a[0] + a[[10, 12, 11][job]] * 2 + s.skills[0] * 2;
-  hp += a[1] * 10 + s.skills[1] * 15;
-  if (trained) {
-    if (job === 0) hp += 50;
-    else if (job === 1) atk += 12;
-    else a[2] += 15;
-  }
-  if (advanced) {
-    if (!branch) atk = Math.round(atk * 1.25);
-    else {
-      a[7] += 6;
-      hp += 160;
+  const p = currentBuild(job).points;
+  let block = wear[9] && def(wear[9]).kind === "盾牌" ? 0.25 : 0;
+  atk += a[0] + a[[10, 12, 11][job]] * 2 + p[2] * 2;
+  hp += a[1] * 10;
+  if (s.level >= 10) {
+    if (job === 0) hp += 50 + 15 * p[3];
+    if (job === 1) {
+      atk += 12;
+      block += p[3] * 0.01;
     }
+    if (job === 2) a[2] += 15 + p[3] * 2;
   }
-  a[2] += s.skills[2] * 2;
-  a[4] += s.skills[3] * 2;
-  a[6] += s.skills[4] * 3;
-  a[5] += s.skills[5] * 2;
-  a[9] += s.skills[6] * 2;
-  a[7] += s.skills[7];
+  if (branch >= 0) {
+    if (job === 0 && branch === 0) {
+      if (wear[0] && def(wear[0]).kind === "双手") atk += p[8] * 2;
+      a[2] += p[9];
+    }
+    if (job === 0 && branch === 1) {
+      if (wear[9]) block += p[8] * 0.01;
+      hp += p[9] * 12;
+    }
+    if (job === 1) {
+      atk += p[8] * 2;
+      if (branch === 1) hp += p[9] * 10;
+    }
+    if (job === 2 && branch === 0) {
+      atk += p[8] * 2;
+      a[14] += p[9] * 2;
+    }
+    if (job === 2 && branch === 1) a[2] += p[9];
+  }
   return {
     job,
     a,
     atk,
     hp,
-    block: wear[9] && def(wear[9]).kind === "盾牌" ? 0.25 : 0,
+    block,
   };
 }
 function recalc() {
@@ -1228,7 +2367,7 @@ function save() {
 function exportSave() {
   const time = Date.now();
   const file = new Blob(
-    [JSON.stringify({ format: "windbell-v1", state: { ...s, time } })],
+    [JSON.stringify({ format: "windbell-v2", state: { ...s, time } })],
     { type: "application/json" },
   );
   const url = URL.createObjectURL(file);
@@ -1283,21 +2422,25 @@ function readSave(text) {
     );
   }
   if (
-    format !== "windbell-v1" ||
+    !["windbell-v1", "windbell-v2"].includes(format) ||
     !record(v) ||
     v.gearVersion !== 2 ||
     !int(v.time, 1, 8640000000000000) ||
     !int(v.level, 1, 60) ||
     !int(v.job, 0, 2) ||
     !int(v.zone, 0, zones.length - 1) ||
-    ![v.exp, v.gold, v.hp, v.ore, v.kills, v.sp].every((x) => int(x)) ||
+    ![v.exp, v.gold, v.hp, v.ore, v.kills].every((x) => int(x)) ||
     !int(v.filter, 0, 3) ||
     !int(v.keepCount, 1, 10) ||
     typeof v.auto !== "boolean" ||
     typeof v.hat !== "boolean" ||
     !list(v.jobBranches, 3, (x) => int(x, -1, 1)) ||
     v.branch !== v.jobBranches[v.job] ||
-    !list(v.skills, 8, (x) => int(x, 0, 10)) ||
+    (format === "windbell-v1"
+      ? !list(v.skills, 8, (x) => int(x, 0, 10)) ||
+        !int(v.sp) ||
+        v.trees !== undefined
+      : !validTrees(v)) ||
     !list(v.scroll, 9, int) ||
     !list(v.cooldowns, 3, int) ||
     !list(v.won, null, (x) => int(x, 0, zones.length - 1)) ||
@@ -1309,6 +2452,7 @@ function readSave(text) {
     Object.keys(v.jobGear[v.job]).length
   )
     throw new Error("invalid save");
+  migrateTrees(v);
   return v;
 }
 async function importSave(input) {
@@ -1338,7 +2482,18 @@ async function importSave(input) {
     return;
   next.time = Date.now();
   next.cooldowns = next.cooldowns.map((t, i) =>
-    Math.min(t, next.time + durations[i]),
+    Math.min(
+      t,
+      next.time +
+        (i === 2
+          ? 5000
+          : activeSpec(
+              next.job,
+              next.branch,
+              i,
+              next.trees[next.job][next.branch + 1],
+            ).cd * 1000),
+    ),
   );
   try {
     localStorage.setItem(key, JSON.stringify(next));
@@ -1423,23 +2578,10 @@ function drop(rare = false) {
     ),
   );
 }
-function spawn(big = false) {
-  boss = big;
-  let z = s.zone,
-    l = levels[z],
-    elite = !big && s.kills % 10 === 9,
-    max = (30 + l * 6 + z * z * 28) * (big ? 10 : elite ? 2 : 1);
-  mob = {
-    hp: max,
-    max,
-    elite,
-    lane: big ? 0 : [0, 1, 2, 0, 2, 1][s.kills % 6],
-    x: big ? 160 : [153, 53, 185, 77, 205, 39][s.kills % 6],
-  };
-}
-function reward() {
-  let z = s.zone,
-    m = boss ? 10 : mob.elite ? 3 : 1,
+function reward(victim) {
+  const boss = victim.big,
+    m = boss ? 10 : victim.elite ? 3 : 1,
+    z = s.zone,
     a = stat.a;
   let xp =
       s.level >= levels[z] + 16
@@ -1459,7 +2601,7 @@ function reward() {
   if (!offline)
     log(
       "击败 " +
-        (boss ? "花冠领主" : mob.elite ? "精英芽团" : "芽团") +
+        (boss ? "花冠领主" : victim.elite ? "精英芽团" : "芽团") +
         "　<b>金币 +" +
         cash +
         "</b>　经验 +" +
@@ -1469,10 +2611,12 @@ function reward() {
     s.exp -= need();
     s.level++;
     if (s.level === 60) s.exp = 0;
-    s.sp++;
     stat = recalc();
     s.hp = stat.hp;
-    log("<b>升级！ Lv." + s.level + "　技能点 +1</b>");
+    if (!offline)
+      log(
+        "<b>升级！ Lv." + s.level + (s.level >= 10 ? "　SP +3" : "") + "</b>",
+      );
   }
   if (boss) {
     if (!s.won.includes(z)) s.won.push(z);
@@ -1484,45 +2628,6 @@ function reward() {
     let i = pick(s.scroll.length);
     s.scroll[i]++;
     log("获得　" + scrollName(i) + " ×1");
-  }
-  spawn();
-}
-function tick(now = Date.now()) {
-  if (s.auto && s.hp < stat.hp * 0.35) useSkill(2, now);
-  attack(1);
-  if (s.auto) {
-    useSkill(0, now);
-    useSkill(1, now);
-    if (s.hp < stat.hp * 0.35) useSkill(2, now);
-  }
-}
-function attack(power) {
-  const a = stat.a;
-  let crit = pick(100) < 8 + a[2],
-    hit = Math.ceil(
-      (stat.atk + a[15] + (s.job === 1 && s.level >= 10 ? 5 : 0)) *
-        (0.9 + Math.random() * 0.2) *
-        power *
-        (crit ? 1.6 + a[14] / 100 : 1) *
-        (1 + (boss ? a[6] : mob.elite ? a[17] : 0) / 100) *
-        (pick(100) < a[9] ? 2 : 1),
-    );
-  mob.hp -= hit;
-  if (!offline) impact(hit, crit, power);
-  s.hp = Math.min(stat.hp, s.hp + Math.floor((hit * a[7]) / 100) + a[16] + 2);
-  if (mob.hp <= 0) {
-    reward();
-    return;
-  }
-  s.hp -= Math.max(
-    1,
-    Math.floor((2 + s.zone * 6) * (boss ? 2 : 1) * (1 - stat.block)) - a[19],
-  );
-  if (s.hp <= 0) {
-    s.hp = stat.hp;
-    log("体力耗尽，已返回草坡休息");
-    s.zone = 0;
-    spawn();
   }
 }
 function travel(i) {
@@ -1584,7 +2689,11 @@ $("nav").innerHTML = ["role", "bag", "sword", "map", "book"]
       "</button>",
   )
   .join("");
-const durations = [3000, 10000, 5000];
+const durations = [
+  activeSpec(s.job, s.branch, 0).cd * 1000,
+  activeSpec(s.job, s.branch, 1).cd * 1000,
+  5000,
+];
 const cd = (s.cooldowns ??= [0, 0, 0]);
 function useSkill(i, now) {
   if (now < cd[i]) return false;
@@ -1593,14 +2702,15 @@ function useSkill(i, now) {
     if (s.hp === stat.hp || s.gold < cost) return false;
     s.gold -= cost;
     s.hp = Math.min(stat.hp, s.hp + Math.ceil(stat.hp * 0.5));
-  } else attack(i === 0 ? 2 : 5);
+  } else return strike(actions[i], now);
   cd[i] = now + durations[i];
   return true;
 }
 function cast(i) {
   const now = Date.now();
   if (now < cd[i]) return;
-  if (!useSkill(i, now)) return toast("生命已满或金币不足");
+  if (!useSkill(i, now))
+    return toast(i === 2 ? "生命已满或金币不足" : "范围内没有目标");
   hud();
   save();
 }
@@ -1626,7 +2736,7 @@ belt.innerHTML =
         i +
         ')">' +
         icons[k] +
-        "<span></span></button>",
+        "<em></em><b hidden></b><span></span></button>",
     )
     .join("") +
   '<button class="auto" onclick="toggleAuto()">' +
@@ -1674,7 +2784,21 @@ function hud() {
   $("xp").firstChild.style.width =
     (s.level === 60 ? 100 : (s.exp / need()) * 100) + "%";
   $("nav").children[1].className = s.bag.length ? "dot" : "";
-  $("nav").children[2].className = s.sp ? "dot" : "";
+  $("nav").children[2].className = remaining(currentBuild(), s.level).some(
+    (n) => n > 0,
+  )
+    ? "dot"
+    : "";
+  skillButtons.forEach((el, i) => {
+    const name = actions[i]?.name || "治疗";
+    el.querySelector("em").textContent = name;
+    el.setAttribute("aria-label", name);
+    if (i === 1) {
+      const chip = el.querySelector("b");
+      chip.hidden = false;
+      chip.textContent = "×" + targets(actions[1]).length;
+    }
+  });
   belt.classList.toggle("automatic", s.auto);
   belt.querySelector(".auto span").textContent = s.auto ? "全自动" : "半自动";
   belt.querySelector(".boss").textContent = boss ? "撤退" : "挑战首领";
@@ -1765,6 +2889,7 @@ function bagAction(index, wearNow) {
   else panel(6);
 }
 function closePanel() {
+  stopRepeat();
   finishCraft();
   pickerScroll = null;
   viewJob = s.job;
@@ -1786,12 +2911,20 @@ function choose(job) {
   s.jobGear[job] = {};
   s.job = job;
   s.branch = s.jobBranches[job];
+  refreshSkills();
+  aim();
   panel(0);
 }
 function setBranch(index) {
   if (s.level < 30) return;
+  const plan = structuredClone(initialPlan(viewJob, index));
+  plan.configured = true;
+  s.trees[viewJob][index + 1] = plan;
   s.jobBranches[viewJob] = index;
-  if (viewJob === s.job) s.branch = index;
+  if (viewJob === s.job) {
+    s.branch = index;
+    refreshSkills();
+  }
   panel(0);
 }
 let activePart = 0;
@@ -2121,6 +3254,7 @@ function panel(i) {
     finishCraft();
   }
   if (i === 8) viewJob = s.job;
+  if (i === 2 && !same) startDraft(viewJob);
   page = i;
   if (i === 9) displayedBag = s.bag.slice();
   stat = recalc();
@@ -2166,13 +3300,14 @@ function panel(i) {
         ][viewJob] +
         "</small>",
     );
+    t += btn("职业技能", "panel(2)", true);
     if (s.level >= 30)
       t += card(
         "二转分支<br>" +
           branches[viewJob]
             .map((j, k) =>
               btn(
-                j + (k ? " · 吸血 +6% 生命 +160" : " · 攻击 +25%"),
+                j + " · " + branchSkills[viewJob][k][1],
                 "setBranch(" + k + ")",
                 k !== s.jobBranches[viewJob],
               ),
@@ -2216,42 +3351,7 @@ function panel(i) {
   }
   if (i === 9) t = picker(activePart);
   if (i === 1) t = bagPanel();
-  if (i === 2)
-    t =
-      card(
-        "技能点 <b>" +
-          s.sp +
-          "</b>　每级获得 1 点<br>强击 ×2（3 秒） · 爆发 ×5（10 秒）<br>药水恢复 50% 生命（5 秒），基础花费 15 金币。<br><small>两种模式都会自动普攻。全自动在技能就绪后释放，生命低于 35% 时喝药。半自动由你点按技能和药水。</small>",
-      ) +
-      [
-        "磨砺 · 攻击 +2",
-        "体魄 · 生命 +15",
-        "洞察 · 暴击 +2%",
-        "研习 · 经验 +2%",
-        "讨伐 · 首领伤害 +3%",
-        "寻宝 · 掉率 +2%",
-        "疾风 · 连击 +2%",
-        "汲取 · 吸血 +1%",
-      ]
-        .map((x, k) =>
-          card(
-            row(
-              x + "　Lv." + s.skills[k],
-              btn(
-                "＋",
-                "s.sp--;s.skills[" + k + "]++;panel(2)",
-                true,
-                !s.sp || s.skills[k] >= 10,
-              ),
-            ),
-          ),
-        )
-        .join("") +
-      btn(
-        "重置加点",
-        "s.sp+=s.skills.reduce((a,b)=>a+b,0);s.skills.fill(0);panel(2)",
-        true,
-      );
+  if (i === 2) t = skillPanel();
   if (i === 3)
     t =
       "<small>高于地图等级 10 级起经验逐步减少，高出 16 级后停止获得经验。挑战失败会返回草坡。</small>" +
@@ -2466,7 +3566,7 @@ let hx = 111,
   hy = 0,
   last = Date.now(),
   hiddenAt = 0;
-function impact(hit, crit, power) {
+function impact(hit, crit, power, mob) {
   let hitAt = performance.now();
   fx.push({
     x: mob.x,
@@ -2510,27 +3610,32 @@ function draw(t) {
       2,
       i % 3 ? "#fffbc389" : "#ffea75",
     );
-  for (let i = 0; i < 3; i++) {
-    let x =
-        mob.lane === i ? mob.x : [193, 43, 189][i] + Math.sin(t / 850 + i) * 11,
-      y = ledges[i][2] - 3,
-      big = boss && i === 0;
-    oval(x, y, 12, 2, "#19223d66");
+  for (const target of enemies) {
+    const x = target.x,
+      y = ledges[target.lane][2] - 3,
+      big = target.big;
+    oval(x, y, 10, 2, "#19223d66");
     c.save();
     c.translate(Math.round(x), y);
     if (big) c.scale(2, 2);
-    slime(0, 0, s.zone, Math.round(Math.sin(t / 250 + i)));
+    slime(0, 0, s.zone, Math.round(Math.sin(t / 250 + x)));
     c.restore();
-    if (i === mob.lane) {
-      let h = y - (big ? 48 : 24);
-      r(x - 14, h, 28, 4, ink);
-      r(x - 13, h + 1, Math.ceil((26 * mob.hp) / mob.max), 2, "#ff6565");
-      if (big || mob.elite) label(big ? "BOSS" : "精英", x, h - 3, gold);
+    const h = y - (big ? 48 : 24);
+    if (target === mob || target.hp < target.max) {
+      r(x - 10, h, 20, 4, ink);
+      r(
+        x - 9,
+        h + 1,
+        Math.ceil((18 * target.hp) / target.max),
+        2,
+        target.freeze > round ? "#7feaff" : "#ff6565",
+      );
     }
+    if (big || target.elite) label(big ? "BOSS" : "精英", x, h - 3, gold);
+    else if (target.mark > round) label("◆", x, h - 2, gold);
   }
-  let dir = mob.x < 120 ? -1 : 1,
-    tx = mob.x - dir * (s.job ? 50 : 31),
-    ty = ledges[mob.lane][2] - 3;
+  const { dir, x: tx, lane } = stance,
+    ty = ledges[lane][2] - 3;
   let moving = Math.abs(hx - tx) + Math.abs(hy - ty) > 2;
   hx += (tx - hx) * 0.115;
   hy += (ty - hy) * 0.115;
@@ -2549,10 +3654,12 @@ function draw(t) {
   c.restore();
   for (let j = 0; j < 4; j++)
     r(hx - 4 + j, y - 36 + j, 8 - j * 2, 1, "#ffde55");
-  fx = fx.filter((f) => t - f.t < 820);
+  drawCast(t);
+  if (combat.shield) label("盾 " + combat.shield, hx, y - 41, "#86faff");
+  fx = fx.filter((f) => t - f.t < 820).slice(-8);
   for (let f of fx) {
     let p = (t - f.t) / 820;
-    if (p < 0.28) {
+    if (p < 0.28 && f.power === 1) {
       let color = ["#fff5a0", "#eb9aff", "#aeff6d"][s.job];
       if (s.job === 0) {
         for (let k = 0; k < 15; k++) r(f.x - 15 + k, f.y + 20 - k, 3, 2, color);
@@ -2642,10 +3749,10 @@ window.addEventListener("pagehide", () => {
 setInterval(() => {
   if (!document.hidden && Date.now() - last >= 990) {
     last = Date.now();
-    if ([-1, 0, 1, 4, 6, 7, 9].includes(page)) {
+    if ([-1, 0, 1, 2, 4, 6, 7, 9].includes(page)) {
       const previousLevel = s.level;
       tick();
-      if (page === 0 && previousLevel !== s.level) panel(0);
+      if ([0, 2].includes(page) && previousLevel !== s.level) panel(page);
       else {
         hud();
         save();
