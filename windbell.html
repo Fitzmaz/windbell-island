@@ -670,6 +670,81 @@ function stamp(rows, x, y, p) {
     }),
   );
 }
+// Six-bit rows form original 6×9 digits. Bake the beveled faces and shadows
+// once, then blit whole glyphs at integer positions on the 240px canvas.
+const damageGlyphs = [
+  [30, 51, 51, 51, 51, 51, 51, 51, 30],
+  [12, 28, 60, 12, 12, 12, 12, 12, 63],
+  [30, 51, 3, 7, 14, 28, 56, 48, 63],
+  [62, 3, 3, 6, 28, 6, 3, 51, 30],
+  [6, 14, 30, 54, 54, 63, 6, 6, 6],
+  [63, 48, 48, 62, 3, 3, 3, 51, 30],
+  [14, 24, 48, 62, 51, 51, 51, 51, 30],
+  [63, 3, 7, 6, 14, 12, 28, 24, 24],
+  [30, 51, 51, 51, 30, 51, 51, 51, 30],
+  [30, 51, 51, 51, 51, 31, 3, 6, 28],
+  [0, 8, 8, 28, 62, 28, 8, 8, 0],
+];
+function damageFont(critical) {
+  const atlas = document.createElement("canvas");
+  atlas.width = damageGlyphs.length * 10;
+  atlas.height = 12;
+  const pen = atlas.getContext("2d");
+  const colors = critical
+    ? [
+        "#fffbd6",
+        "#fff4ab",
+        "#ffcc68",
+        "#ff9760",
+        "#ff6746",
+        "#ff493f",
+        "#ff344d",
+        "#fb2456",
+        "#ed1341",
+      ]
+    : [
+        "#fffef3",
+        "#fffbd8",
+        "#fff688",
+        "#ffe456",
+        "#ffd134",
+        "#ffb51c",
+        "#ff9913",
+        "#ff811a",
+        "#ff7021",
+      ];
+  damageGlyphs.forEach((rows, i) => {
+    for (const outline of [true, false]) {
+      rows.forEach((bits, y) => {
+        for (let x = 0; x < 6; x++) {
+          if (!(bits & (32 >> x))) continue;
+          const left = i * 10 + 1 + x + Number(y < 4);
+          if (outline) {
+            pen.fillStyle = "#37162b";
+            pen.fillRect(left - 1, y, 3, 4);
+          } else {
+            pen.fillStyle = i === 10 ? "#fff983" : colors[y];
+            pen.fillRect(left, y + 1, 1, 1);
+          }
+        }
+      });
+    }
+  });
+  return atlas;
+}
+const damageFonts = [damageFont(false), damageFont(true)];
+function drawDamageRow(row, x, y) {
+  const atlas = damageFonts[Number(row.crit)];
+  let left = x - Math.floor(row.width / 2);
+  if (row.crit) {
+    c.drawImage(atlas, 100, 0, 10, 12, left, y, 10, 12);
+    left += 7;
+  }
+  for (const digit of row.text) {
+    c.drawImage(atlas, Number(digit) * 10, 0, 10, 12, left, y, 10, 12);
+    left += 7;
+  }
+}
 function hero(x, y, job = 0, step = 0, gear = 0, offhand = "") {
   c.save();
   c.translate(Math.round(x), Math.round(y));
@@ -3014,6 +3089,7 @@ function travel(i) {
   if (i < 0 || i >= 6) return panel(3);
   if (s.level < levels[i]) return toast("需要 Lv." + levels[i]);
   s.zone = i;
+  damageStacks.length = 0;
   spawn();
   closePanel();
   log("抵达　" + zones[i]);
@@ -4046,14 +4122,89 @@ function panel(i) {
 let frameTime,
   last = Date.now(),
   hiddenAt = 0;
+// Bursts are keyed by the enemy object. A respawn can reuse the same slot ID.
+const damageStacks = [];
+const damageLife = 940,
+  rowStep = 15;
+function addDamageRow(target, hit, crit, now) {
+  let stack = damageStacks.find(
+    (s) => s.target === target && now - s.start < 350,
+  );
+  if (!stack) {
+    stack = { target, x: target.x, start: now, width: 0, lift: 0, rows: [] };
+    damageStacks.push(stack);
+  }
+  const text = String(hit);
+  const width = (text.length + Number(crit)) * 7 + 3;
+  const previous = stack.rows.at(-1);
+  const start = previous ? Math.max(now, previous.start + 55) : now;
+  stack.rows.push({ text, crit, width, start });
+  stack.width = Math.max(stack.width, width);
+}
+function damageLayout(time) {
+  const placed = [];
+  const visible = [];
+  for (let i = 0; i < damageStacks.length; ) {
+    const stack = damageStacks[i];
+    const age = Math.max(0, time - stack.start);
+    if (age >= damageLife) {
+      damageStacks.splice(i, 1);
+      continue;
+    }
+    i++;
+    const { target, rows, width } = stack;
+    const half = Math.ceil(width / 2);
+    const x = clamp(Math.round(stack.x), half, 240 - half);
+    // Reserve the entire column before its delayed hits appear. Only move
+    // upwards so a shorter-lived neighbour disappearing never causes a drop.
+    const base =
+      ledges[target.lane][2] -
+      (target.big ? 76 : target.elite ? 56 : 48) -
+      Math.round(age * 0.02);
+    let y = base - stack.lift;
+    const height = rows.length * rowStep;
+    // A lift can put us into an earlier column, so recheck after each move.
+    for (;;) {
+      const overlap = placed.find(
+        (prev) =>
+          Math.abs(x - prev.x) < half + prev.half &&
+          y + rowStep > prev.top &&
+          y + rowStep - height < prev.bottom,
+      );
+      if (!overlap) break;
+      y = overlap.top - rowStep - 2;
+    }
+    stack.lift = base - y;
+    placed.push({ x, half, top: y + rowStep - height, bottom: y + rowStep });
+    for (const [n, row] of rows.entries()) {
+      const elapsed = time - row.start;
+      if (elapsed < 0) break;
+      visible.push({
+        row,
+        x,
+        y: y - n * rowStep + Math.max(0, 2 - Math.floor(elapsed / 32)),
+        alpha: Math.min(1, (damageLife - age) / 190),
+      });
+    }
+  }
+  return visible;
+}
+function drawDamage(time) {
+  if (!damageStacks.length) return;
+  c.save();
+  for (const { row, x, y, alpha } of damageLayout(time)) {
+    c.globalAlpha = alpha;
+    drawDamageRow(row, x, y);
+  }
+  c.restore();
+}
 function impact(hit, crit, power, mob) {
-  let hitAt = performance.now();
+  const hitAt = performance.now();
+  addDamageRow(mob, hit, crit, hitAt);
   fx.push({
     x: mob.x,
     y: ledges[mob.lane][2] - 25,
     t: hitAt,
-    hit,
-    crit,
     power,
     dead: mob.hp <= 0,
   });
@@ -4179,14 +4330,8 @@ function draw(t) {
         oval(x, y - 1, 2, 3, gold);
         r(x - 1, y - 3, 1, 3, cream);
       }
-    label(
-      (f.crit ? "!" : "") + f.hit,
-      f.x,
-      f.y - 5 - p * 23 - (f.power === 5 ? 28 : f.power === 2 ? 14 : 0),
-      f.crit || f.power > 1 ? gold : "#fffbdf",
-      f.crit ? 15 : 12,
-    );
   }
+  drawDamage(t);
   requestAnimationFrame(draw);
 }
 function resume(seconds) {
@@ -4195,6 +4340,7 @@ function resume(seconds) {
   let n = s.kills,
     g = s.gold,
     l = s.level;
+  damageStacks.length = 0;
   offline = true;
   drops = sold = 0;
   spawn();

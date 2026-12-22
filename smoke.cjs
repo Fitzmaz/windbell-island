@@ -865,9 +865,50 @@ async function run() {
     await p.waitForFunction(() => !!fox);
     if (process.env.PET_PREVIEW)
       await p.screenshot({ path: process.env.PET_PREVIEW });
+    const floatingHits = await p.evaluate(() => {
+      damageStacks.length = 0;
+      player.branch = 0;
+      player.build = recommended(60, 0);
+      spawn(true);
+      mob.hp = mob.max = 1000000;
+      strike(actions[0], Date.now());
+      const start = damageStacks[0].start;
+      const first = damageLayout(start).length;
+      const arrows = damageLayout(start + 200);
+      const stacked = arrows.every(
+        ({ x, y }, i) => x === arrows[0].x && y === arrows[0].y - i * rowStep,
+      );
+      damageLayout(start + damageLife);
+      spawn();
+      const now = start + 1000;
+      for (const target of enemies) addDamageRow(target, 1234, true, now);
+      addDamageRow(makeEnemy(enemies[0]), 987, false, now);
+      const all = damageLayout(now + 200);
+      const clear = all.every(
+        ({ row, x, y }, i) =>
+          x >= row.width / 2 &&
+          x + row.width / 2 <= 240 &&
+          all
+            .slice(0, i)
+            .every(
+              (other) =>
+                Math.abs(y - other.y) >= 12 ||
+                Math.abs(x - other.x) >= (row.width + other.row.width) / 2,
+            ),
+      );
+      return [
+        first,
+        arrows.length,
+        stacked,
+        all.length,
+        clear,
+        damageLayout(now + damageLife).length,
+      ];
+    });
+    assert.deepEqual(floatingHits, [1, 3, true, 15, true, 0]);
     assert.deepEqual(errors, []);
     console.log(
-      "通过：伙伴扑击、行走、跳跃、突进、角色增删、同职业切换、共享背包、装备、强化、技能、首领、离线收益、存档、等级上限、职业配装、武器互斥、整套评分、后台强化、卷轴迁移、背包保留数量、评分淘汰、筛选、职业图鉴、制作返回、双重评分、自动战斗、冷却动画、存档导入导出、错误文件保护、六分支技能、长按加点、洗点和前置校验",
+      "通过：连射伤害逐行上叠、群攻数字避让、伙伴扑击、行走、跳跃、突进、角色增删、同职业切换、共享背包、装备、强化、技能、首领、离线收益、存档、等级上限、职业配装、武器互斥、整套评分、后台强化、卷轴迁移、背包保留数量、评分淘汰、筛选、职业图鉴、制作返回、双重评分、自动战斗、冷却动画、存档导入导出、错误文件保护、六分支技能、长按加点、洗点和前置校验",
     );
   } finally {
     await browser.close();

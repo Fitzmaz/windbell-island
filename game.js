@@ -641,6 +641,7 @@ function travel(i) {
   if (i < 0 || i >= 6) return panel(3);
   if (s.level < levels[i]) return toast("需要 Lv." + levels[i]);
   s.zone = i;
+  damageStacks.length = 0;
   spawn();
   closePanel();
   log("抵达　" + zones[i]);
@@ -1673,14 +1674,89 @@ function panel(i) {
 let frameTime,
   last = Date.now(),
   hiddenAt = 0;
+// Bursts are keyed by the enemy object. A respawn can reuse the same slot ID.
+const damageStacks = [];
+const damageLife = 940,
+  rowStep = 15;
+function addDamageRow(target, hit, crit, now) {
+  let stack = damageStacks.find(
+    (s) => s.target === target && now - s.start < 350,
+  );
+  if (!stack) {
+    stack = { target, x: target.x, start: now, width: 0, lift: 0, rows: [] };
+    damageStacks.push(stack);
+  }
+  const text = String(hit);
+  const width = (text.length + Number(crit)) * 7 + 3;
+  const previous = stack.rows.at(-1);
+  const start = previous ? Math.max(now, previous.start + 55) : now;
+  stack.rows.push({ text, crit, width, start });
+  stack.width = Math.max(stack.width, width);
+}
+function damageLayout(time) {
+  const placed = [];
+  const visible = [];
+  for (let i = 0; i < damageStacks.length; ) {
+    const stack = damageStacks[i];
+    const age = Math.max(0, time - stack.start);
+    if (age >= damageLife) {
+      damageStacks.splice(i, 1);
+      continue;
+    }
+    i++;
+    const { target, rows, width } = stack;
+    const half = Math.ceil(width / 2);
+    const x = clamp(Math.round(stack.x), half, 240 - half);
+    // Reserve the entire column before its delayed hits appear. Only move
+    // upwards so a shorter-lived neighbour disappearing never causes a drop.
+    const base =
+      ledges[target.lane][2] -
+      (target.big ? 76 : target.elite ? 56 : 48) -
+      Math.round(age * 0.02);
+    let y = base - stack.lift;
+    const height = rows.length * rowStep;
+    // A lift can put us into an earlier column, so recheck after each move.
+    for (;;) {
+      const overlap = placed.find(
+        (prev) =>
+          Math.abs(x - prev.x) < half + prev.half &&
+          y + rowStep > prev.top &&
+          y + rowStep - height < prev.bottom,
+      );
+      if (!overlap) break;
+      y = overlap.top - rowStep - 2;
+    }
+    stack.lift = base - y;
+    placed.push({ x, half, top: y + rowStep - height, bottom: y + rowStep });
+    for (const [n, row] of rows.entries()) {
+      const elapsed = time - row.start;
+      if (elapsed < 0) break;
+      visible.push({
+        row,
+        x,
+        y: y - n * rowStep + Math.max(0, 2 - Math.floor(elapsed / 32)),
+        alpha: Math.min(1, (damageLife - age) / 190),
+      });
+    }
+  }
+  return visible;
+}
+function drawDamage(time) {
+  if (!damageStacks.length) return;
+  c.save();
+  for (const { row, x, y, alpha } of damageLayout(time)) {
+    c.globalAlpha = alpha;
+    drawDamageRow(row, x, y);
+  }
+  c.restore();
+}
 function impact(hit, crit, power, mob) {
-  let hitAt = performance.now();
+  const hitAt = performance.now();
+  addDamageRow(mob, hit, crit, hitAt);
   fx.push({
     x: mob.x,
     y: ledges[mob.lane][2] - 25,
     t: hitAt,
-    hit,
-    crit,
     power,
     dead: mob.hp <= 0,
   });
@@ -1806,14 +1882,8 @@ function draw(t) {
         oval(x, y - 1, 2, 3, gold);
         r(x - 1, y - 3, 1, 3, cream);
       }
-    label(
-      (f.crit ? "!" : "") + f.hit,
-      f.x,
-      f.y - 5 - p * 23 - (f.power === 5 ? 28 : f.power === 2 ? 14 : 0),
-      f.crit || f.power > 1 ? gold : "#fffbdf",
-      f.crit ? 15 : 12,
-    );
   }
+  drawDamage(t);
   requestAnimationFrame(draw);
 }
 function resume(seconds) {
@@ -1822,6 +1892,7 @@ function resume(seconds) {
   let n = s.kills,
     g = s.gold,
     l = s.level;
+  damageStacks.length = 0;
   offline = true;
   drops = sold = 0;
   spawn();

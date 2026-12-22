@@ -36,6 +36,81 @@ function stamp(rows, x, y, p) {
     }),
   );
 }
+// Six-bit rows form original 6×9 digits. Bake the beveled faces and shadows
+// once, then blit whole glyphs at integer positions on the 240px canvas.
+const damageGlyphs = [
+  [30, 51, 51, 51, 51, 51, 51, 51, 30],
+  [12, 28, 60, 12, 12, 12, 12, 12, 63],
+  [30, 51, 3, 7, 14, 28, 56, 48, 63],
+  [62, 3, 3, 6, 28, 6, 3, 51, 30],
+  [6, 14, 30, 54, 54, 63, 6, 6, 6],
+  [63, 48, 48, 62, 3, 3, 3, 51, 30],
+  [14, 24, 48, 62, 51, 51, 51, 51, 30],
+  [63, 3, 7, 6, 14, 12, 28, 24, 24],
+  [30, 51, 51, 51, 30, 51, 51, 51, 30],
+  [30, 51, 51, 51, 51, 31, 3, 6, 28],
+  [0, 8, 8, 28, 62, 28, 8, 8, 0],
+];
+function damageFont(critical) {
+  const atlas = document.createElement("canvas");
+  atlas.width = damageGlyphs.length * 10;
+  atlas.height = 12;
+  const pen = atlas.getContext("2d");
+  const colors = critical
+    ? [
+        "#fffbd6",
+        "#fff4ab",
+        "#ffcc68",
+        "#ff9760",
+        "#ff6746",
+        "#ff493f",
+        "#ff344d",
+        "#fb2456",
+        "#ed1341",
+      ]
+    : [
+        "#fffef3",
+        "#fffbd8",
+        "#fff688",
+        "#ffe456",
+        "#ffd134",
+        "#ffb51c",
+        "#ff9913",
+        "#ff811a",
+        "#ff7021",
+      ];
+  damageGlyphs.forEach((rows, i) => {
+    for (const outline of [true, false]) {
+      rows.forEach((bits, y) => {
+        for (let x = 0; x < 6; x++) {
+          if (!(bits & (32 >> x))) continue;
+          const left = i * 10 + 1 + x + Number(y < 4);
+          if (outline) {
+            pen.fillStyle = "#37162b";
+            pen.fillRect(left - 1, y, 3, 4);
+          } else {
+            pen.fillStyle = i === 10 ? "#fff983" : colors[y];
+            pen.fillRect(left, y + 1, 1, 1);
+          }
+        }
+      });
+    }
+  });
+  return atlas;
+}
+const damageFonts = [damageFont(false), damageFont(true)];
+function drawDamageRow(row, x, y) {
+  const atlas = damageFonts[Number(row.crit)];
+  let left = x - Math.floor(row.width / 2);
+  if (row.crit) {
+    c.drawImage(atlas, 100, 0, 10, 12, left, y, 10, 12);
+    left += 7;
+  }
+  for (const digit of row.text) {
+    c.drawImage(atlas, Number(digit) * 10, 0, 10, 12, left, y, 10, 12);
+    left += 7;
+  }
+}
 function hero(x, y, job = 0, step = 0, gear = 0, offhand = "") {
   c.save();
   c.translate(Math.round(x), Math.round(y));
