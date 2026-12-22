@@ -651,6 +651,7 @@ async function run() {
             );
           const before = hits.map((t) => t.hp);
           strike(actions[1], Date.now());
+          if (j === 2) advanceCombat(420, Date.now() + 420);
           check(
             hits.length > 0 && hits.every((t, i) => t.hp < before[i]),
             "群体命中",
@@ -878,6 +879,8 @@ async function run() {
     if (process.env.PET_PREVIEW)
       await p.screenshot({ path: process.env.PET_PREVIEW });
     const sequence = await p.evaluate(() => {
+      player.job = 0;
+      stat = recalc();
       spawn(true);
       s.auto = true;
       cd.fill(0);
@@ -913,6 +916,62 @@ async function run() {
       ];
     });
     assert.deepEqual(sequence, [[120, 450, 890], true, true, true, true, true]);
+    const flightChecks = await p.evaluate(() => {
+      player.job = 2;
+      player.branch = 0;
+      player.build = recommended(60, 0);
+      stat = recalc();
+      s.auto = false;
+      const now = Date.now();
+      const results = [];
+      for (const dir of [1, -1]) {
+        spawn();
+        damageStacks.length = 0;
+        const x = dir === 1 ? 20 : 220;
+        stance = { x, lane: 0, dir };
+        destination = { ...stance };
+        enemies = [40, 95, 155].map((d, id) =>
+          makeEnemy({ x: x + dir * d, id, lane: 0 }),
+        );
+        mob = enemies[0];
+        for (const m of enemies) m.hp = m.max = 1e6;
+        const victims = enemies.slice();
+        strike(actions[1], now);
+        const shot = combat.shots[0];
+        const order = [];
+        let elapsed = 0;
+        while (elapsed < shot.duration) {
+          const before = victims.map((m) => m.hp);
+          advanceCombat(1, now + ++elapsed);
+          victims.forEach((m, i) => {
+            if (m.hp < before[i]) order.push(i);
+          });
+          if (elapsed === 100 || elapsed === shot.duration - 100) drawArrows();
+        }
+        results.push([
+          order,
+          damageStacks.map((s) => s.rows.length),
+          combat.shots.length,
+        ]);
+      }
+      spawn();
+      enemies = [makeEnemy({ lane: 0, x: 120, id: 1 })];
+      mob = enemies[0];
+      mob.hp = 1;
+      stance = { lane: 0, x: 20, dir: 1 };
+      destination = { ...stance };
+      const kills = s.kills;
+      strike(actions[1], now);
+      const { flight, duration } = combat.shots[0];
+      advanceCombat(flight, now + flight);
+      const fresh = makeEnemy({ x: 120, lane: 0, id: 1 });
+      enemies = [fresh];
+      mob = fresh;
+      advanceCombat(duration - flight, now + duration);
+      return [results, s.kills - kills, fresh.hp === fresh.max];
+    });
+    const pass = [[0, 1, 2, 2, 1, 0], [2, 2, 2], 0];
+    assert.deepEqual(flightChecks, [[pass, pass], 1, true]);
     const floatingHits = await p.evaluate(() => {
       damageStacks.length = 0;
       player.branch = 0;
@@ -920,8 +979,11 @@ async function run() {
       spawn(true);
       mob.hp = mob.max = 1000000;
       strike(actions[0], Date.now());
+      const { flight } = combat.shots[0];
+      advanceCombat(flight, Date.now() + flight);
       const start = damageStacks[0].start;
       const first = damageLayout(start).length;
+      advanceCombat(160, Date.now() + flight + 160);
       const arrows = damageLayout(start + 200);
       const stacked =
         rowStep < glyphHeight &&
@@ -999,7 +1061,7 @@ async function run() {
     assert.deepEqual(wards, [true, true, true, true, 1]);
     assert.deepEqual(errors, []);
     console.log(
-      "通过：双星结界和星核脉冲、连射伤害逐行上叠、群攻数字固定、攻击前后摇与手动排队、伙伴扑击、行走、跳跃、突进、角色增删、同职业切换、共享背包、装备、强化、技能、首领、离线收益、存档、等级上限、职业配装、武器互斥、整套评分、后台强化、卷轴迁移、背包保留数量、评分淘汰、筛选、职业图鉴、制作返回、双重评分、自动战斗、冷却动画、存档导入导出、错误文件保护、六分支技能、长按加点、洗点和前置校验",
+      "通过：折返风矢双向穿透和击杀去重、双星结界和星核脉冲、连射伤害逐行上叠、群攻数字固定、攻击前后摇与手动排队、伙伴扑击、行走、跳跃、突进、角色增删、同职业切换、共享背包、装备、强化、技能、首领、离线收益、存档、等级上限、职业配装、武器互斥、整套评分、后台强化、卷轴迁移、背包保留数量、评分淘汰、筛选、职业图鉴、制作返回、双重评分、自动战斗、冷却动画、存档导入导出、错误文件保护、六分支技能、长按加点、洗点和前置校验",
     );
   } finally {
     await browser.close();

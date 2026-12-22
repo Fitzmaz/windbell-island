@@ -57,6 +57,7 @@ function refreshSkills() {
     follow: 0,
     attack: null,
     queue: [],
+    shots: [],
     pulse: null,
     wait: 0,
   };
@@ -306,13 +307,13 @@ function targets(a, centers) {
       return distance(stance, mob) <= a.range ? [mob] : [];
   }
 }
-function damage(m, percent, mult = 1) {
+function damage(m, percent, mult = 1, sourceX = stance.x) {
   if (m.hp <= 0) return 0;
   const { a, atk } = stat,
     p = currentBuild().points;
   const crit = pick(100) < 8 + a[2];
   if (player.job === 0 && m.mark > round) mult *= 1.2;
-  if (player.job === 2 && Math.abs(m.x - stance.x) >= 80)
+  if (player.job === 2 && Math.abs(m.x - sourceX) >= 80)
     mult *= 1 + p[4] * 0.02;
   const hit = Math.ceil(
     (((atk + a[15] + (player.job === 1 && s.level >= 10 ? 5 : 0)) *
@@ -343,6 +344,120 @@ function settle() {
   if (!enemies.length) replenish();
   if (!enemies.includes(mob)) aim();
 }
+// A shot owns both its flight and its hit times. Keep references to the
+// original enemies so a respawn in the same slot cannot be hit on the way back.
+const arrowSpacing = 80;
+function fireArrows(action, list, combo) {
+  const { id, shape, power = 100 } = action;
+  const from = { ...stance };
+  const pierce = shape === "直线" || shape === "分路";
+  const ray = pierce ? list.filter((m) => m.lane === from.lane) : [list[0]];
+  const last = ray.at(-1);
+  const endX = pierce
+    ? clamp((last?.x ?? from.x) + from.dir * 24, 4, 236)
+    : last.x;
+  const to = { x: endX, lane: last?.lane ?? from.lane };
+  const flight = Math.round(
+    clamp(
+      distance(from, to) * (pierce ? 2.2 : 1.55),
+      pierce ? 200 : 90,
+      pierce ? 420 : 270,
+    ),
+  );
+  const copies = id === 2 ? 3 : 1;
+  const duration =
+    id === 3 ? flight * 2 + 100 : flight + (copies - 1) * arrowSpacing;
+  const hits = [];
+  for (const [index, target] of list.entries()) {
+    const remote = id === 5 && target.lane !== from.lane;
+    const at = remote
+      ? 210
+      : pierce
+        ? Math.round(
+            flight *
+              clamp(
+                Math.abs(target.x - from.x) /
+                  Math.max(1, Math.abs(endX - from.x)),
+                0,
+                1,
+              ),
+          )
+        : flight;
+    for (let i = 0; i < copies; i++)
+      hits.push({
+        at: at + i * arrowSpacing,
+        target,
+        index,
+        mark: i === copies - 1,
+      });
+    if (id === 3) hits.push({ at: duration - at, target, back: true });
+  }
+  hits.sort((a, b) => a.at - b.at);
+  if (id === 4) sendFox(list[0]);
+  if (id === 5) sendFox(list.find((m) => m.lane !== from.lane || m.big));
+  combat.shots.push({
+    from,
+    to,
+    action,
+    combo,
+    flight,
+    duration,
+    copies,
+    hits,
+    elapsed: 0,
+    damage: 0,
+    count: 0,
+    power: power + (id === 2 ? combat.follow : 0),
+    visible: ray.length > 0,
+  });
+  if (id === 2) combat.follow = 0;
+}
+function arrowHit(shot, { target, index, back, mark }) {
+  if (target.hp <= 0 || !enemies.includes(target)) return false;
+  const { id, slot, n } = shot.action;
+  const p = currentBuild().points;
+  let amount = back ? 85 : shot.power / shot.copies;
+  if (!back) {
+    if (slot === 1 && target.mark > round) {
+      amount += 120 + (id === 5 ? p[11] * 15 : 0);
+      target.mark = 0;
+    }
+    if (id === 1 && n >= 20) amount *= 1 + index * 0.08;
+    if (id === 4) amount += 130 * (1 + p[8] * 0.03);
+    if (id === 5 && (target.lane !== shot.from.lane || target.big))
+      amount += 155 * (1 + p[8] * 0.03) - (target.big ? 0 : shot.power);
+    if (id === 3 && ++shot.count === 3) {
+      combat.follow = p[10] * 10;
+      cd[0] = Math.max(0, cd[0] - p[11] * 300);
+    }
+  }
+  const applied = damage(target, amount, shot.combo, shot.from.x);
+  if (mark && slot === 0 && n) target.mark = round + 6;
+  // The healing cap and flat recovery apply once per cast, not per arrow.
+  const heal = (total) =>
+    Math.floor(Math.min((total * stat.a[7]) / 100, stat.hp * 0.08));
+  const gain =
+    heal(shot.damage + applied) -
+    heal(shot.damage) +
+    (shot.damage ? 0 : stat.a[16] + 2);
+  shot.damage += applied;
+  s.hp = Math.min(stat.hp, s.hp + gain);
+  return true;
+}
+function advanceArrows(step) {
+  let landed = false;
+  for (const shot of combat.shots) {
+    shot.elapsed += step;
+    while (shot.hits.length && shot.hits[0].at <= shot.elapsed) {
+      if (arrowHit(shot, shot.hits.shift())) landed = true;
+    }
+  }
+  combat.shots = combat.shots.filter(
+    (shot) => shot.elapsed < shot.duration || shot.hits.length,
+  );
+  if (landed) settle();
+  return landed;
+}
 function strike(action, now) {
   const p = currentBuild().points,
     j = player.job,
@@ -356,12 +471,13 @@ function strike(action, now) {
       : [];
   if (!list.length || !mob) return false;
   const { shape, power = 100, slot = -1, id = -1, n = 0 } = action || {};
-  const effect = action && !offline ? showCast(action, list, centers) : null;
-  if (j === 2 && b === 1) {
-    if (id === 4) sendFox(list[0]);
-    if (id === 5) sendFox(list.find((m) => m.lane !== stance.lane || m.big));
-  }
   const combo = pick(100) < stat.a[9] ? 2 : 1;
+  if (j === 2) {
+    fireArrows(action || {}, list, combo);
+    if (slot >= 0) cd[slot] = now + durations[slot];
+    return true;
+  }
+  const effect = action && !offline ? showCast(action, list, centers) : null;
   let total = 0,
     bonus = 0,
     delay = 0;
@@ -378,7 +494,7 @@ function strike(action, now) {
     c.charge = 0;
     cd[0] = Math.max(0, cd[0] - p[11] * 300);
   }
-  for (const [i, m] of list.entries()) {
+  for (const m of list) {
     let amount = power + bonus;
     if (slot === 1 && j === 1 && p[4] && m.mark > round) {
       amount += 80 + 10 * p[4];
@@ -394,25 +510,8 @@ function strike(action, now) {
       if (id === 4) amount += 70;
       if (id === 1 && n >= 15) m.freeze = round + (m.big ? 0 : 2);
       if (slot >= 0) amount *= 1 + p[5] * 0.02;
-    } else {
-      if (slot === 1 && m.mark > round) {
-        amount += 120 + (id === 5 ? p[11] * 15 : 0);
-        m.mark = 0;
-      }
-      if (id === 1 && n >= 20) amount *= 1 + i * 0.08;
-      if (id === 2) {
-        amount += c.follow;
-        c.follow = 0;
-      }
-      if (id === 3) amount += 85;
-      if (id === 4) amount += 130 * (1 + p[8] * 0.03);
-      if (id === 5 && (m.lane !== stance.lane || m.big))
-        amount += 155 * (1 + p[8] * 0.03) - (m.big ? 0 : power);
     }
-    if (j === 2 && id === 2) {
-      for (let arrow = 0; arrow < 3 && m.hp > 0; arrow++)
-        total += damage(m, amount / 3, combo);
-    } else total += damage(m, amount, combo);
+    total += damage(m, amount, combo);
     if (slot === 0 && n) m.mark = round + (j === 0 ? 5 : 6);
   }
   if (j === 0) {
@@ -445,9 +544,6 @@ function strike(action, now) {
     if (id === 1 && n >= 20)
       for (const m of list.filter((m) => m.hp <= 0))
         for (const t of enemies) if (distance(m, t) <= 32) damage(t, 45);
-  } else if (id === 3 && list.length >= 3) {
-    c.follow = p[10] * 10;
-    cd[0] = Math.max(0, cd[0] - p[11] * 300);
   }
   s.hp = Math.min(
     stat.hp,
@@ -512,10 +608,16 @@ function advanceCombat(ms, now) {
         (attack.hit ? attack.windup + attack.recovery : attack.windup) -
           attack.elapsed,
       );
+    for (const shot of state.shots) {
+      if (shot.hits.length)
+        step = Math.min(step, shot.hits[0].at - shot.elapsed);
+    }
     if (state.pulse) step = Math.min(step, state.pulse.left);
     if (!attack || dash) advanceMotion(step / 1000);
     if (attack) attack.elapsed += step;
     ms -= step;
+    if (state.shots.length && advanceArrows(step)) changed = true;
+    if (state !== combat) continue;
     if (state.pulse) {
       state.pulse.left -= step;
       if (state.pulse.left <= 0) {
@@ -670,6 +772,38 @@ function drawFox(time, dt) {
   }
   skyFox(fox.x, ground - 3 - fox.h, dir, time, !!a);
 }
+function drawArrows() {
+  for (const shot of combat.shots) {
+    if (!shot.visible) continue;
+    const { from, to, flight, duration, action } = shot;
+    for (let i = 0; i < shot.copies; i++) {
+      const t = shot.elapsed - i * arrowSpacing;
+      const returning = action.id === 3;
+      if (t < 0 || t > (returning ? duration : flight)) continue;
+      const back = t > flight;
+      const turn = clamp((t - flight) / 100, 0, 1);
+      const progress = back ? Math.min(1, (duration - t) / flight) : t / flight;
+      const dx = to.x - from.x;
+      const dy = heightOf[from.lane] - heightOf[to.lane];
+      const arc =
+        Math.min(9, Math.abs(dx) * 0.07) +
+        (shot.copies === 3 ? (i - 1) * 4 : 0);
+      const bend = arc * (1 - 1.65 * turn);
+      const x = from.x + dx * progress;
+      const y =
+        ledges[from.lane][2] -
+        15 +
+        dy * progress -
+        4 * bend * progress * (1 - progress);
+      const angle = Math.atan2(dy - 4 * bend * (1 - 2 * progress), dx);
+      c.save();
+      c.translate(Math.round(x), Math.round(y));
+      c.rotate(angle + turn * Math.PI);
+      windArrow(back, returning);
+      c.restore();
+    }
+  }
+}
 let castEffects = [];
 function showCast(action, list, centers) {
   const start = performance.now();
@@ -805,14 +939,9 @@ function drawCast(time) {
     } else {
       for (const t of hits) {
         const ty = ledges[t.lane][2] - 13;
-        const x0 =
-          action.shape === "分路" && t.lane !== from.lane ? t.x - 14 : from.x;
-        const y0 = action.shape === "分路" ? ty : y;
-
-        const end =
-          job === 2 && action.id === 3
-            ? 1 - Math.abs(2 * p - 1)
-            : Math.min(1, p * 4);
+        const x0 = from.x,
+          y0 = y;
+        const end = Math.min(1, p * 4);
         line(
           x0,
           y0,

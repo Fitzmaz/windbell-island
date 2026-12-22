@@ -1853,12 +1853,13 @@ function draw(t) {
   for (let j = 0; j < 4; j++)
     r(hx - 4 + j, y - 36 + j, 8 - j * 2, 1, "#ffde55");
   drawCast(t);
+  drawArrows();
   drawFox(t, dt);
   if (combat.shield) label("盾 " + combat.shield, hx, y - 41, "#86faff");
   fx = fx.filter((f) => t - f.t < 820).slice(-8);
   for (let f of fx) {
     let p = (t - f.t) / 820;
-    if (p < 0.28 && f.power === 1) {
+    if (p < 0.28 && f.power === 1 && player.job !== 2) {
       let color = ["#fff5a0", "#eb9aff", "#aeff6d"][player.job];
       if (player.job === 0) {
         for (let k = 0; k < 15; k++) r(f.x - 15 + k, f.y + 20 - k, 3, 2, color);

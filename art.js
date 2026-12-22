@@ -111,6 +111,25 @@ function drawDamageRow(row, x, y) {
     left += 7;
   }
 }
+function windArrow(back, charged) {
+  const glow = back ? "#ffbe42" : "#58f8dc";
+  const rim = back ? "#9e4225" : "#155d77";
+  const length = charged ? 18 : 13;
+  for (let i = 1; i <= 3; i++) {
+    c.globalAlpha = 0.5 - i * 0.11;
+    r(-length - i * 4, -1, 6, 3, glow);
+  }
+  c.globalAlpha = 1;
+  r(-length, -1, length - 2, 3, ink);
+  r(-length, 0, length - 2, 1, cream);
+  for (const side of [-1, 1]) {
+    line(-length - 1, side * 2, -length + 3, 0, 1, glow);
+    line(-7, side * 4, 0, 0, 2, rim);
+    line(-6, side * 3, 0, 0, 1, glow);
+    if (charged) line(-13, side * 4, -8, 0, 1, glow);
+  }
+  r(-5, 0, 6, 1, "#ffffff");
+}
 function hero(x, y, job = 0, step = 0, gear = 0, offhand = "", pose = 0) {
   c.save();
   c.translate(Math.round(x), Math.round(y));
