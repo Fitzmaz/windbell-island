@@ -1,0 +1,1162 @@
+const jobs = ["战士", "法师", "弓手"],
+  branches = [
+    ["狂刃战士", "盾卫骑士"],
+    ["元素术士", "星灵术士"],
+    ["逐风射手", "驯兽猎人"],
+  ],
+  zones = [
+    "风铃草坡",
+    "落霞林地",
+    "紫晶山谷",
+    "翠叶丘陵",
+    "霜蓝高地",
+    "绯红秘境",
+  ],
+  levels = [1, 10, 20, 30, 40, 50],
+  parts = [
+    "武器",
+    "帽子",
+    "上衣",
+    "裤子",
+    "手套",
+    "鞋子",
+    "披风",
+    "项链",
+    "戒指",
+    "副手",
+  ],
+  quality = ["粗糙", "普通", "优良", "精良", "极品"],
+  colors = ["#b2b3bc", "#fff5dc", "#88ed95", "#7acaff", "#d999ff"],
+  aff = [
+    "攻击",
+    "生命",
+    "暴击",
+    "金币",
+    "经验",
+    "寻宝",
+    "首领伤害",
+    "吸血",
+    "离线经验",
+    "连击",
+    "力量",
+    "敏捷",
+    "智力",
+    "幸运",
+    "暴伤",
+    "穿透",
+    "回复",
+    "精英伤害",
+    "节约",
+    "反击",
+  ],
+  key = "bells-v1";
+const data = JSON.parse(localStorage.getItem(key) || "null");
+let s = data || {
+  level: 1,
+  exp: 0,
+  gold: 320,
+  job: 0,
+  branch: -1,
+  zone: 0,
+  hp: 120,
+  bag: [],
+  wear: {},
+  seen: [],
+  scroll: [5, 3, 2, 1, 3, 2, 1, 0, 2, 1, 0, 0],
+  ore: 0,
+  kills: 0,
+  won: [],
+  sp: 0,
+  skills: [0, 0, 0, 0, 0, 0, 0, 0],
+  auto: true,
+  filter: 0,
+  hat: true,
+  time: Date.now(),
+};
+// Older saves only have the active job and its branch.
+s.jobGear ??= jobs.map(() => ({}));
+s.jobBranches ??= jobs.map((_, i) => (i === s.job ? s.branch : -1));
+const pick = (n) => Math.floor(Math.random() * n),
+  clamp = (v, a, b) => Math.min(b, Math.max(v, a)),
+  fmt = (n) => n.toLocaleString("en-US");
+const catalog = [];
+function add(z, p, name, job = -1, set = false) {
+  catalog.push({ z, p, name, job, set, id: catalog.length });
+}
+for (let z = 0; z < 6; z++) {
+  let prefix = ["旅风", "红枫", "月影", "青藤", "寒星", "赤霞"][z];
+  for (let j = 0; j < 3; j++) {
+    add(z, 0, prefix + ["重剑", "法杖", "长弓"][j], j);
+    add(z, 2, prefix + ["战甲", "法袍", "猎装"][j], j);
+  }
+  for (let p of [1, 3, 4, 5, 6, 7, 8, 9])
+    add(
+      z,
+      p,
+      prefix +
+        [
+          "",
+          "软帽",
+          "",
+          "长裤",
+          "护腕",
+          "短靴",
+          "斗篷",
+          "吊坠",
+          "指环",
+          "护符",
+        ][p],
+    );
+  if (z % 2)
+    for (let p of [1, 4, 6]) add(z, p, prefix + "领主" + parts[p], -1, true);
+  add(
+    z,
+    8,
+    ["晨露之环", "落日余晖", "魔晶星芒", "林间之歌", "雪之心", "烈焰印记"][z],
+    -1,
+    true,
+  );
+}
+const def = (o) => catalog[o.id],
+  nameOf = (o) =>
+    '<span style="color:' +
+    colors[o.q] +
+    '">' +
+    def(o).name +
+    (o.plus ? " +" + o.plus : "") +
+    "</span>";
+function make(d, q) {
+  let a = pick(20),
+    v = 1 + q + pick(3);
+  return {
+    id: d.id,
+    q,
+    a,
+    v,
+    base: (d.p === 0 ? 8 : 2) * (d.z + 1) + q + pick(2) + (d.set ? 4 : 0),
+    used: 0,
+    plus: 0,
+    bonus: 0,
+  };
+}
+function statsFor(wear) {
+  let a = Array(20).fill(0),
+    atk = 8 + s.level * 3,
+    hp = 100 + 20 * s.level,
+    sets = {};
+  for (let o of Object.values(wear)) {
+    let d = def(o),
+      v = o.base + o.bonus;
+    if ([0, 4, 7, 8].includes(d.p)) atk += v;
+    else hp += v * 6;
+    a[o.a] += o.v;
+    if (d.set) {
+      sets[d.z] = (sets[d.z] || 0) + 1;
+      if (d.p === 8) a[5] += 10;
+    }
+  }
+  for (let count of Object.values(sets)) {
+    if (count >= 2) atk += 10;
+    if (count >= 3) a[2] += 10;
+  }
+  let trained = s.level >= 10,
+    advanced = s.branch >= 0;
+  atk += a[0] + a[10 + s.job] * 2 + s.skills[0] * 2;
+  hp += a[1] * 10 + s.skills[1] * 15;
+  if (trained) {
+    if (s.job === 0) hp += 50;
+    else if (s.job === 1) atk += 12;
+    else a[2] += 15;
+  }
+  if (advanced) {
+    if (!s.branch) atk = Math.round(atk * 1.25);
+    else {
+      a[7] += 6;
+      hp += 160;
+    }
+  }
+  a[2] += s.skills[2] * 2;
+  a[4] += s.skills[3] * 2;
+  a[6] += s.skills[4] * 3;
+  a[5] += s.skills[5] * 2;
+  a[9] += s.skills[6] * 2;
+  a[7] += s.skills[7];
+  return { a, atk, hp };
+}
+function recalc() {
+  const result = statsFor(s.wear);
+  s.hp = Math.min(result.hp, s.hp);
+  return result;
+}
+let stat = recalc(),
+  mob,
+  boss = false,
+  logs = [],
+  offline = false,
+  fx = [],
+  page = -1,
+  selected = null,
+  drops = 0,
+  sold = 0;
+const need = () => 40 + s.level * s.level * 3 + s.level * 18;
+function log(t) {
+  if (!offline) {
+    logs.push(t);
+    $("feed").innerHTML = logs
+      .slice(-2)
+      .map((x) => "<div>" + x + "</div>")
+      .join("");
+    logs = logs.slice(-2);
+  }
+}
+function save() {
+  s.time = Date.now();
+  localStorage.setItem(key, JSON.stringify(s));
+}
+function collect(o) {
+  if (!s.seen.includes(o.id)) s.seen.push(o.id);
+  drops++;
+  if (o.q < s.filter && !def(o).set) {
+    sell(o);
+    return;
+  }
+  if (s.bag.length >= 100) {
+    let worst = s.bag.reduce(
+      (best, x) =>
+        !x.lock && !def(x).set && !x.used && (!best || x.q < best.q) ? x : best,
+      null,
+    );
+    if (!worst || (!def(o).set && worst.q >= o.q)) {
+      sell(o);
+      return;
+    }
+    sell(worst);
+    s.bag.splice(s.bag.indexOf(worst), 1);
+  }
+  s.bag.push(o);
+  if (!offline) log("获得　" + nameOf(o));
+}
+function sell(o) {
+  s.gold += (def(o).z + 1) * (o.q + 1) * 8;
+  s.ore++;
+  sold++;
+}
+function drop(rare = false) {
+  let pool = catalog.filter(
+    (d) =>
+      d.z === s.zone &&
+      (rare ? d.set : !d.set) &&
+      (d.job < 0 || d.job === s.job),
+  );
+  if (!pool.length) pool = catalog.filter((d) => d.z === s.zone && d.p === 8);
+  let n = pick(100);
+  collect(
+    make(
+      pool[pick(pool.length)],
+      rare
+        ? 3 + pick(2)
+        : n < 15
+          ? 0
+          : n < 70
+            ? 1
+            : n < 92
+              ? 2
+              : n < 99
+                ? 3
+                : 4,
+    ),
+  );
+}
+function spawn(big = false) {
+  boss = big;
+  let z = s.zone,
+    l = levels[z],
+    elite = !big && s.kills % 10 === 9,
+    max = (30 + l * 6 + z * z * 28) * (big ? 10 : elite ? 2 : 1);
+  mob = {
+    hp: max,
+    max,
+    elite,
+    lane: big ? 0 : [0, 1, 2, 0, 2, 1][s.kills % 6],
+    x: big ? 160 : [153, 53, 185, 77, 205, 39][s.kills % 6],
+    turn: 0,
+  };
+}
+function reward() {
+  let z = s.zone,
+    m = boss ? 10 : mob.elite ? 3 : 1,
+    a = stat.a;
+  let xp =
+      s.level >= levels[z] + 16
+        ? 0
+        : Math.ceil(
+            ((12 + z * 38) *
+              Math.min(1, (levels[z] + 16 - s.level) / 7) *
+              m *
+              (100 + a[4] + (offline ? a[8] : 0))) /
+              100,
+          ),
+    cash = Math.ceil(((7 + pick(6) + z * 5) * m * (100 + a[3] + a[13])) / 100);
+  s.gold += cash;
+  s.kills++;
+  if (s.level < 60) s.exp += xp;
+  else xp = 0;
+  if (!offline)
+    log(
+      "击败 " +
+        (boss ? "花冠领主" : mob.elite ? "精英芽团" : "芽团") +
+        "　<b>金币 +" +
+        cash +
+        "</b>　经验 +" +
+        xp,
+    );
+  while (s.exp >= need() && s.level < 60) {
+    s.exp -= need();
+    s.level++;
+    if (s.level === 60) s.exp = 0;
+    s.sp++;
+    stat = recalc();
+    s.hp = stat.hp;
+    log("<b>升级！ Lv." + s.level + "　技能点 +1</b>");
+  }
+  if (boss) {
+    if (!s.won.includes(z)) s.won.push(z);
+    drop(true);
+    s.ore += 5;
+    toast("首领已击败！获得专属装备");
+  } else if (s.kills === 1 || pick(100) < 15 + a[5]) drop();
+  if (boss || pick(100) < 9) {
+    let i = pick(12);
+    s.scroll[i]++;
+    log("获得　" + scrollName(i) + " ×1");
+  }
+  spawn();
+}
+function tick(power = 1) {
+  let a = stat.a;
+  mob.turn++;
+  if (s.auto && power === 1 && mob.turn % 3 === 0) power = 2;
+  let crit = pick(100) < 8 + a[2],
+    hit = Math.ceil(
+      (stat.atk + a[15] + (s.job === 1 && s.level >= 10 ? 5 : 0)) *
+        (0.9 + Math.random() * 0.2) *
+        power *
+        (crit ? 1.6 + a[14] / 100 : 1) *
+        (1 + (boss ? a[6] : mob.elite ? a[17] : 0) / 100) *
+        (pick(100) < a[9] ? 2 : 1),
+    );
+  mob.hp -= hit;
+  if (!offline) impact(hit, crit, power);
+  s.hp = Math.min(stat.hp, s.hp + Math.floor((hit * a[7]) / 100) + a[16] + 2);
+  if (mob.hp <= 0) {
+    reward();
+    return;
+  }
+  s.hp -= Math.max(1, Math.floor((2 + s.zone * 6) * (boss ? 2 : 1)) - a[19]);
+  if (s.hp <= 0) {
+    s.hp = stat.hp;
+    log("体力耗尽，已返回草坡休息");
+    s.zone = 0;
+    spawn();
+  } else if (s.hp < stat.hp * 0.35 && s.auto && s.gold >= 15) {
+    s.gold -= Math.max(0, 15 - a[18]);
+    s.hp = Math.min(stat.hp, s.hp + Math.ceil(stat.hp * 0.5));
+  }
+}
+function travel(i) {
+  if (i < 0 || i >= 6) return panel(3);
+  if (s.level < levels[i]) return toast("需要 Lv." + levels[i]);
+  s.zone = i;
+  spawn();
+  closePanel();
+  log("抵达　" + zones[i]);
+  hud();
+  save();
+}
+function challenge() {
+  if (boss) {
+    spawn();
+    log("已退出挑战");
+  } else {
+    spawn(true);
+    log("花冠领主出现了！");
+  }
+  hud();
+}
+const icons = Object.fromEntries(
+  [
+    "role",
+    "bag",
+    "sword",
+    "map",
+    "book",
+    "gear",
+    "slash",
+    "pot",
+    "auto",
+    "fire",
+    "coin",
+  ].map((i) => [i, icon(i)]),
+);
+$("settings").innerHTML = icons.gear;
+const titles = [
+  "角色",
+  "背包",
+  "技能",
+  "地图",
+  "图鉴",
+  "设置",
+  "装备详情",
+  "强化",
+  "离线收获",
+  "换装",
+];
+$("nav").innerHTML = ["role", "bag", "sword", "map", "book"]
+  .map(
+    (k, i) =>
+      '<button onclick="panel(' +
+      i +
+      ')">' +
+      icons[k] +
+      titles[i] +
+      "</button>",
+  )
+  .join("");
+let cd = [0, 0, 0];
+function cast(i) {
+  if (Date.now() < cd[i]) return;
+  if (i === 2) {
+    if (s.hp === stat.hp || s.gold < 15) return toast("生命已满或金币不足");
+    s.gold -= 15;
+    s.hp = Math.min(stat.hp, s.hp + Math.ceil(stat.hp * 0.5));
+  } else tick(i ? 5 : 2);
+  cd[i] = Date.now() + [3000, 10000, 5000][i];
+  hud();
+}
+function hud() {
+  let char =
+    s.level < 10
+      ? "初心者"
+      : s.branch < 0
+        ? jobs[s.job]
+        : branches[s.job][s.branch];
+  $("stats").innerHTML =
+    '<div class="row"><b>Lv.' +
+    s.level +
+    "</b>" +
+    char +
+    "</div>" +
+    meter(s.hp, stat.hp, "#f15b61") +
+    meter(s.level === 60 ? need() : s.exp, need(), "#3ebef6");
+  $("money").innerHTML =
+    icons.coin +
+    " " +
+    (s.gold > 99999 ? (s.gold / 10000).toFixed(1) + "万" : fmt(s.gold));
+  $("place").innerHTML =
+    s.level >= levels[s.zone] + 16
+      ? "换图继续升级 ›"
+      : "<b>" + (s.zone + 1) + "-1</b> " + zones[s.zone];
+  $("xp").firstChild.style.width =
+    (s.level === 60 ? 100 : (s.exp / need()) * 100) + "%";
+  $("nav").children[1].className = s.bag.length ? "dot" : "";
+  $("nav").children[2].className = s.sp ? "dot" : "";
+  $("belt").innerHTML =
+    ["slash", "fire", "pot"]
+      .map(
+        (k, i) =>
+          '<button aria-label="' +
+          ["强击", "爆发", "治疗"][i] +
+          '" class="slot skill" onclick="cast(' +
+          i +
+          ')">' +
+          icons[k] +
+          "<span>" +
+          (Math.ceil((cd[i] - Date.now()) / 1000) > 0
+            ? Math.ceil((cd[i] - Date.now()) / 1000)
+            : "") +
+          "</span></button>",
+      )
+      .join("") +
+    '<button class="auto" onclick="s.auto=!s.auto;hud()">' +
+    icons.auto +
+    (s.auto ? "自动" : "手动") +
+    '</button><button class="action boss" onclick="challenge()">' +
+    (boss ? "撤退" : "挑战首领") +
+    "</button>";
+  c = $("portrait").getContext("2d");
+  c.clearRect(0, 0, 30, 30);
+  c.save();
+  c.scale(1.4, 1.4);
+  hero(10, 24, s.job, 0, hat());
+  c.restore();
+  c = ctx;
+}
+function meter(v, m, col) {
+  return (
+    '<div class="meter"><i style="width:' +
+    (v / m) * 100 +
+    "%;background-color:" +
+    col +
+    '"></i><span>' +
+    v +
+    " / " +
+    m +
+    "</span></div>"
+  );
+}
+function hat() {
+  return s.hat && s.wear[1] ? colors[s.wear[1].q] : null;
+}
+function toast(t) {
+  $("toast").innerHTML = "<span>" + t + "</span>";
+  clearTimeout(toast.timer);
+  toast.timer = setTimeout(() => ($("toast").innerHTML = ""), 2000);
+}
+const btn = (txt, fn, blue = false, disabled = false) =>
+    '<button class="action ' +
+    (blue ? "blue" : "") +
+    '" onclick="' +
+    fn +
+    '" ' +
+    (disabled ? "disabled" : "") +
+    ">" +
+    txt +
+    "</button>",
+  card = (t) => '<div class="card">' + t + "</div>",
+  row = (a, b) =>
+    '<div class="row"><div class="grow">' + a + "</div>" + b + "</div>";
+const scrollName = (i) =>
+  ["武器", "防具", "饰品"][Math.floor(i / 4)] +
+  ["基础", "标准", "高级", "奇迹"][i % 4] +
+  "卷轴";
+const limit = (p) => [7, 5, 7, 7, 5, 5, 5, 3, 3, 5][p],
+  group = (p) => (p === 0 ? 0 : p === 7 || p === 8 ? 8 : 4);
+const desc = (o) =>
+  nameOf(o) +
+  "　<small>" +
+  parts[def(o).p] +
+  " · " +
+  ([0, 4, 7, 8].includes(def(o).p) ? "攻击 +" : "生命 +") +
+  (o.base + o.bonus) * ([0, 4, 7, 8].includes(def(o).p) ? 1 : 6) +
+  "<br>" +
+  aff[o.a] +
+  " +" +
+  o.v +
+  ([0, 10, 11, 12, 15, 16, 19].includes(o.a) ? "" : "%") +
+  (o.lock ? "　已锁定" : "") +
+  "</small>";
+function closePanel() {
+  page = -1;
+  $("shade").hidden = true;
+  save();
+  hud();
+}
+$("shade").onclick = (e) => {
+  if (e.target === $("shade")) closePanel();
+};
+function choose(job) {
+  if (job === s.job) return;
+  for (const [slot, item] of Object.entries(s.wear)) {
+    if (def(item).job < 0) continue;
+    s.jobGear[s.job][slot] = item;
+    delete s.wear[slot];
+  }
+  Object.assign(s.wear, s.jobGear[job]);
+  s.jobGear[job] = {};
+  s.job = job;
+  s.branch = s.jobBranches[job];
+  panel(0);
+}
+function setBranch(index) {
+  if (s.level < 30) return;
+  s.jobBranches[s.job] = s.branch = index;
+  panel(0);
+}
+let activePart = 0;
+function canWear(o) {
+  const d = def(o);
+  return (d.job < 0 || d.job === s.job) && levels[d.z] <= s.level;
+}
+// One ranking for general play. Damage is weighted above sustain and farming.
+function rating({ atk, hp, a }) {
+  const damage =
+    (atk + a[15] + (s.job === 1 && s.level >= 10 ? 5 : 0)) *
+    (1 + Math.min(1, (8 + a[2]) / 100) * (0.6 + a[14] / 100)) *
+    (1 + Math.min(1, a[9] / 100)) *
+    (1 + (a[6] + a[17]) / 500);
+  const sustain = hp / 12 + a[7] * 2 + a[16] + a[19];
+  const farming = (a[3] + a[4] + a[8] + a[13] + a[18]) / 4 + a[5];
+  return Math.round(10 * (damage + sustain + farming));
+}
+function candidates(p) {
+  const current = rating(stat);
+  return s.bag
+    .flatMap((item, index) => {
+      if (def(item).p !== p || !canWear(item)) return [];
+      const next = statsFor({ ...s.wear, [p]: item });
+      return [{ item, index, delta: rating(next) - current }];
+    })
+    .sort((a, b) => b.delta - a.delta || b.item.q - a.item.q);
+}
+function picker(p) {
+  const equipped = s.wear[p],
+    list = candidates(p);
+  let html = row(
+    btn("返回角色", "panel(0)", true),
+    "<b>" + parts[p] + " · 可穿戴 " + list.length + " 件</b>",
+  );
+  html += equipped
+    ? card(
+        row(
+          "当前 · " + desc(equipped),
+          btn("详情", "selected=s.wear[" + p + "];panel(6)", true),
+        ),
+      )
+    : card("当前未装备");
+  html +=
+    "<small>按换装评分从高到低排列，优先输出，兼顾生存和挂机收益。数值为相对当前装备的变化。</small>";
+  if (!list.length)
+    return (
+      html +
+      card(
+        row(
+          "背包暂无可用的" + parts[p],
+          btn("查看来源", "bookZone=s.zone;panel(4)", true),
+        ),
+      )
+    );
+  return (
+    html +
+    list
+      .map(({ item, index, delta }, rank) => {
+        const change =
+          '<span style="color:' +
+          (delta > 0 ? "#8df6b3" : delta < 0 ? "#ff998d" : "#adc5de") +
+          '">' +
+          (rank === 0 && delta > 0 ? "★ 推荐 · " : "") +
+          "评分 " +
+          (delta > 0 ? "+" : "") +
+          delta +
+          "</span>";
+        return card(
+          row(
+            change + "<br>" + desc(item),
+            btn(
+              equipped ? "换上" : "穿戴",
+              "selected=s.bag[" + index + "];equip()",
+              rank !== 0 || delta <= 0,
+            ),
+          ),
+        );
+      })
+      .join("")
+  );
+}
+function equip() {
+  if (!canWear(selected)) return toast("职业或等级不符");
+  let p = def(selected).p,
+    old = s.wear[p];
+  if (old === selected) {
+    if (s.bag.length >= 100) return toast("背包已满");
+    delete s.wear[p];
+    s.bag.unshift(old);
+  } else {
+    let i = s.bag.indexOf(selected);
+    if (i < 0) return toast("装备已自动出售");
+    s.bag.splice(i, 1);
+    if (old) s.bag.unshift(old);
+    s.wear[p] = selected;
+  }
+  panel(0);
+}
+function scrap(all = false) {
+  s.bag = s.bag.filter((o) => {
+    if (o.lock || !(all ? o.q <= 1 && !o.used && !def(o).set : o === selected))
+      return true;
+    sell(o);
+    return false;
+  });
+  panel(1);
+}
+function forge(i) {
+  let o = selected,
+    k = i % 4;
+  if (!s.scroll[i] || o.used >= limit(def(o).p)) return;
+  s.scroll[i]--;
+  o.used++;
+  if (pick(100) < [100, 70, 40, 15][k]) {
+    o.bonus += [1, 2, 4, 6][k];
+    o.plus++;
+    toast("强化成功！");
+  } else toast("强化失败，消耗一次机会");
+  panel(7);
+}
+function craft(id) {
+  let d = catalog[id],
+    cost = 10 + d.z * 5;
+  if (s.ore < cost || s.bag.length >= 100) return toast("材料不足或背包已满");
+  s.ore -= cost;
+  s.bag.unshift(make(d, 2 + pick(3)));
+  if (!s.seen.includes(id)) s.seen.push(id);
+  panel(1);
+}
+let bookZone = 0,
+  report = "";
+function panel(i) {
+  let same = i === page,
+    scroll = same ? $("sheet").scrollTop : 0;
+  page = i;
+  stat = recalc();
+  hud();
+  save();
+  let t = "",
+    o = selected,
+    d = o && def(o),
+    w = s.wear;
+  if (i === 0) {
+    t = card(
+      "<b>Lv." +
+        s.level +
+        "　攻击 " +
+        stat.atk +
+        "　生命 " +
+        stat.hp +
+        "</b><br>经验 " +
+        s.exp +
+        " / " +
+        need() +
+        "　击败 " +
+        fmt(s.kills) +
+        " 只<br><small>随时切换职业，专属装备自动保留，通用装备共享。10 级一转，30 级可自由切换分支。</small><br>" +
+        jobs.map((j, k) => btn(j, "choose(" + k + ")", k !== s.job)).join("") +
+        "<br>" +
+        [
+          "战士一转生命 +50",
+          "法师一转攻击 +12，额外伤害 +5",
+          "弓手一转暴击 +15%",
+        ][s.job],
+    );
+    if (s.level >= 30)
+      t += card(
+        "二转分支<br>" +
+          branches[s.job]
+            .map((j, k) =>
+              btn(
+                j + (k ? " · 吸血 +6% 生命 +160" : " · 攻击 +25%"),
+                "setBranch(" + k + ")",
+                k !== s.branch,
+              ),
+            )
+            .join(""),
+      );
+    t +=
+      '<div class="gear-grid">' +
+      parts
+        .map((part, k) => {
+          const item = w[k];
+          const best = candidates(k)[0];
+          return (
+            '<button class="card" onclick="activePart=' +
+            k +
+            ';panel(9)">' +
+            row(
+              "<b>" + part + "</b>",
+              best?.delta > 0
+                ? '<span style="color:#8df6b3">↑ +' + best.delta + "</span>"
+                : "<small>›</small>",
+            ) +
+            (item ? nameOf(item) : "<small>＋ 选择装备</small>") +
+            "</button>"
+          );
+        })
+        .join("") +
+      "</div>";
+  }
+  if (i === 9) t = picker(activePart);
+  if (i === 1)
+    t =
+      row(
+        "背包 " + s.bag.length + "/100　碎片 " + s.ore,
+        btn("分解灰白", "scrap(true)", true),
+      ) +
+      "<small>分解返还金币与碎片，锁定、强化和首领装备不参与批量分解。</small>" +
+      (s.bag
+        .map((x, k) =>
+          card(
+            row(
+              desc(x),
+              btn("查看", "selected=s.bag[" + k + "];panel(6)", true),
+            ),
+          ),
+        )
+        .reverse()
+        .join("") || card("暂无装备，击败芽团即可获得。"));
+  if (i === 2)
+    t =
+      card(
+        "技能点 <b>" +
+          s.sp +
+          "</b>　每级获得 1 点<br>强击 ×2（3 秒） · 爆发 ×5（10 秒）<br>药水消耗 15 金币，恢复 50% 生命。<br><small>自动模式每第三击打出强击，低血量时喝药。手动模式仍会普攻。</small>",
+      ) +
+      [
+        "磨砺 · 攻击 +2",
+        "体魄 · 生命 +15",
+        "洞察 · 暴击 +2%",
+        "研习 · 经验 +2%",
+        "讨伐 · 首领伤害 +3%",
+        "寻宝 · 掉率 +2%",
+        "疾风 · 连击 +2%",
+        "汲取 · 吸血 +1%",
+      ]
+        .map((x, k) =>
+          card(
+            row(
+              x + "　Lv." + s.skills[k],
+              btn(
+                "＋",
+                "s.sp--;s.skills[" + k + "]++;panel(2)",
+                true,
+                !s.sp || s.skills[k] >= 10,
+              ),
+            ),
+          ),
+        )
+        .join("") +
+      btn(
+        "重置加点",
+        "s.sp+=s.skills.reduce((a,b)=>a+b,0);s.skills.fill(0);panel(2)",
+        true,
+      );
+  if (i === 3)
+    t =
+      "<small>高于地图等级 10 级起经验逐步减少，高出 16 级后停止获得经验。挑战失败会返回草坡。</small>" +
+      zones
+        .map((z, k) =>
+          card(
+            row(
+              "<b>Lv." +
+                levels[k] +
+                " " +
+                z +
+                "</b><br><small>" +
+                (s.won.includes(k) ? "首领已击败" : "首领未击败") +
+                "</small>",
+              btn("掉落", "bookZone=" + k + ";panel(4)", true) +
+                btn(
+                  s.zone === k ? "当前" : "前往",
+                  "travel(" + k + ")",
+                  false,
+                  s.level < levels[k] || s.zone === k,
+                ),
+            ),
+          ),
+        )
+        .join("");
+  if (i === 4)
+    t =
+      row(
+        btn("‹", "bookZone=(bookZone+5)%6;panel(4)", true),
+        zones[bookZone] +
+          "　收集 " +
+          s.seen.length +
+          "/" +
+          catalog.length +
+          btn("›", "bookZone=(bookZone+1)%6;panel(4)", true),
+      ) +
+      "碎片 " +
+      s.ore +
+      "　<small>同区首领装备 2 件攻击 +10，3 件暴击 +10%。首领戒指寻宝 +10%。</small>" +
+      catalog
+        .filter((x) => x.z === bookZone)
+        .map((x) =>
+          card(
+            row(
+              (s.seen.includes(x.id) ? "✓ " : "◇ ") +
+                x.name +
+                "<br><small>" +
+                (jobs[x.job] || "通用") +
+                " · " +
+                (x.set ? "首领专属" : "芽团掉落") +
+                "</small>",
+              x.set
+                ? btn("前往", "travel(" + bookZone + ")", true)
+                : btn(
+                    "制作 " + (10 + 5 * x.z),
+                    "craft(" + x.id + ")",
+                    true,
+                    s.level < levels[x.z] || (s.job !== x.job && x.job >= 0),
+                  ),
+            ),
+          ),
+        )
+        .join("");
+  if (i === 5)
+    t =
+      card(
+        "自动分解低于以下品质的掉落<br>" +
+          quality
+            .slice(0, 4)
+            .map((x, k) =>
+              btn(
+                k ? x : "关闭",
+                "s.filter=" + k + ";panel(5)",
+                k !== s.filter,
+              ),
+            )
+            .join("") +
+          "<br><small>背包满时优先替换低品质未锁定普通掉落。没有合适位置时，新掉落转为金币和碎片。</small>",
+      ) +
+      card(
+        btn(s.hat ? "隐藏帽子" : "显示帽子", "s.hat=!s.hat;panel(5)", true) +
+          "<br>本机自动保存 · 离线最多 8 小时<br><small>清除本站数据将删除进度。切换地图或重新进入游戏会结束首领挑战。</small>",
+      );
+  if (i === 6 || i === 7) {
+    let p = d.p,
+      e = w[p] === o;
+    t = card(
+      quality[o.q] +
+        " · Lv." +
+        levels[d.z] +
+        "　" +
+        (jobs[d.job] || "通用") +
+        "<br>" +
+        desc(o) +
+        "<br>来源　" +
+        zones[d.z] +
+        (d.set ? " · 首领" : "") +
+        "<br>强化 " +
+        o.plus +
+        " 次成功　剩余 " +
+        (limit(p) - o.used) +
+        " 次<br><b>" +
+        "◆".repeat(o.plus) +
+        "×".repeat(o.used - o.plus) +
+        "◇".repeat(limit(p) - o.used) +
+        "</b>",
+    );
+    if (i === 6)
+      t +=
+        (!e && w[p] ? card("已装备　" + desc(w[p])) : "") +
+        btn(e ? "卸下" : "装备", "equip()", false, !canWear(o)) +
+        btn("强化", "panel(7)") +
+        btn(
+          o.lock ? "解锁" : "锁定",
+          "selected.lock=!selected.lock;panel(6)",
+          true,
+        ) +
+        (!e ? btn("分解", "scrap()", true, o.lock) : "") +
+        "<br>" +
+        btn("返回", "panel(" + (e ? 0 : 1) + ")", true);
+    else
+      t +=
+        [0, 1, 2, 3]
+          .map((k) => {
+            let j = k + group(p);
+            return card(
+              row(
+                scrollName(j) +
+                  " ×" +
+                  s.scroll[j] +
+                  "<br><small>成功率 " +
+                  [100, 70, 40, 15][k] +
+                  "% · 基础值 +" +
+                  [1, 2, 4, 6][k] +
+                  "</small>",
+                btn(
+                  "使用",
+                  "forge(" + j + ")",
+                  false,
+                  !s.scroll[j] || o.used >= limit(p),
+                ),
+              ),
+            );
+          })
+          .join("") +
+        "失败也消耗次数，装备不会损毁。" +
+        btn("返回", "panel(6)", true);
+  }
+  if (i === 8) t = card(report) + btn("收下", "closePanel()");
+  $("sheet").innerHTML =
+    '<h3 class="row">' +
+    titles[i] +
+    '<button onclick="closePanel()">✕</button></h3>' +
+    t;
+  $("shade").hidden = false;
+  $("sheet").scrollTop = scroll;
+}
+let hx = 111,
+  hy = 0,
+  last = Date.now(),
+  hiddenAt = 0;
+function impact(hit, crit, power) {
+  let hitAt = performance.now();
+  fx.push({
+    x: mob.x,
+    y: ledges[mob.lane][2] - 25,
+    t: hitAt,
+    hit,
+    crit,
+    power,
+    dead: mob.hp <= 0,
+  });
+}
+function label(t, x, y, color, size = 7) {
+  c.font = "bold " + size + "px monospace";
+  c.textAlign = "center";
+  c.lineWidth = 2;
+  c.strokeStyle = "#222138";
+  c.strokeText(t, x, y);
+  c.fillStyle = color;
+  c.fillText(t, x, y);
+}
+function draw(t) {
+  c = ctx;
+  c.imageSmoothingEnabled = false;
+  c.drawImage(bg, 0, 0);
+  if (s.zone)
+    r(
+      0,
+      0,
+      240,
+      H,
+      ["", "#eb653629", "#7727ba42", "#93df1220", "#2e88fa3a", "#fa356b38"][
+        s.zone
+      ],
+    );
+  for (let i = 0; i < 19; i++)
+    r(
+      (i * 47 + t * 0.009) % 240,
+      (i * 67 + t * 0.014) % ground,
+      2,
+      2,
+      i % 3 ? "#fffbc389" : "#ffea75",
+    );
+  for (let i = 0; i < 3; i++) {
+    let x =
+        mob.lane === i ? mob.x : [193, 43, 189][i] + Math.sin(t / 850 + i) * 11,
+      y = ledges[i][2] - 3,
+      big = boss && i === 0;
+    oval(x, y, 12, 2, "#19223d66");
+    c.save();
+    c.translate(Math.round(x), y);
+    if (big) c.scale(2, 2);
+    slime(0, 0, s.zone, Math.round(Math.sin(t / 250 + i)));
+    c.restore();
+    if (i === mob.lane) {
+      let h = y - (big ? 48 : 24);
+      r(x - 14, h, 28, 4, ink);
+      r(x - 13, h + 1, Math.ceil((26 * mob.hp) / mob.max), 2, "#ff6565");
+      if (big || mob.elite) label(big ? "BOSS" : "精英", x, h - 3, gold);
+    }
+  }
+  let dir = mob.x < 120 ? -1 : 1,
+    tx = mob.x - dir * (s.job ? 50 : 31),
+    ty = ledges[mob.lane][2] - 3;
+  let moving = Math.abs(hx - tx) + Math.abs(hy - ty) > 2;
+  hx += (tx - hx) * 0.115;
+  hy += (ty - hy) * 0.115;
+  let y = hy - (moving ? Math.min(12, Math.abs(tx - hx) * 0.23) : 0);
+  c.save();
+  c.translate(Math.round(hx), Math.round(y));
+  c.scale(dir * 1.35, 1.35);
+  hero(0, 0, s.job, moving ? Math.round(Math.sin(t / 55)) : 0, hat());
+  c.restore();
+  for (let j = 0; j < 4; j++)
+    r(hx - 4 + j, y - 36 + j, 8 - j * 2, 1, "#ffde55");
+  fx = fx.filter((f) => t - f.t < 820);
+  for (let f of fx) {
+    let p = (t - f.t) / 820;
+    if (p < 0.28) {
+      let color = ["#fff5a0", "#eb9aff", "#aeff6d"][s.job];
+      if (s.job === 0) {
+        for (let k = 0; k < 15; k++) r(f.x - 15 + k, f.y + 20 - k, 3, 2, color);
+      } else line(hx, hy - 15, f.x, f.y + 14, 2, color);
+    }
+    if (p < 0.32)
+      for (let k = 0; k < 12; k++) {
+        let a = k * 1.8;
+        r(
+          f.x + Math.cos(a) * p * 73,
+          f.y + 16 + Math.sin(a) * p * 64,
+          3,
+          2,
+          k % 2 ? cream : gold,
+        );
+      }
+    if (f.dead)
+      for (let k = -1; k <= 1; k++) {
+        let x = f.x + k * p * 27,
+          y = f.y + 15 - Math.sin(p * 3.14) * 22;
+        oval(x, y, 3, 4, "#b85b23");
+        oval(x, y - 1, 2, 3, gold);
+        r(x - 1, y - 3, 1, 3, cream);
+      }
+    label(
+      (f.crit ? "!" : "") + f.hit,
+      f.x,
+      f.y - 5 - p * 23,
+      f.crit || f.power > 1 ? gold : "#fffbdf",
+      f.crit ? 15 : 12,
+    );
+  }
+  requestAnimationFrame(draw);
+}
+function resume(seconds) {
+  if (seconds < 30) return;
+  let n = s.kills,
+    g = s.gold,
+    l = s.level;
+  offline = true;
+  drops = sold = 0;
+  spawn();
+  for (let i = 0; i < Math.min(28800, seconds); i++) tick();
+  offline = false;
+  report =
+    "离线 " +
+    Math.min(28800, seconds) +
+    " 秒 · 击败 " +
+    (s.kills - n) +
+    " 只<br>金币净增 " +
+    fmt(s.gold - g) +
+    " · 升级 " +
+    (s.level - l) +
+    " 次<br>装备 " +
+    drops +
+    " 件 · 自动处理 " +
+    sold +
+    " 件";
+  panel(8);
+}
+scenery();
+hy = ground - 3;
+spawn();
+log("抵达　风铃草坡");
+log("<b>自动冒险中</b>　击败芽团收集装备");
+resume(Math.floor((Date.now() - s.time) / 1000));
+hud();
+save();
+requestAnimationFrame(draw);
+window.addEventListener("resize", scenery);
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) {
+    hiddenAt = Date.now();
+    save();
+  } else {
+    if (hiddenAt) resume(Math.floor((Date.now() - hiddenAt) / 1000));
+    hiddenAt = 0;
+    last = Date.now();
+  }
+});
+window.addEventListener("pagehide", () => {
+  if (!hiddenAt) save();
+});
+setInterval(() => {
+  if (!document.hidden && Date.now() - last >= 990) {
+    last = Date.now();
+    if (page === -1) {
+      tick();
+      hud();
+      save();
+    }
+  }
+}, 100);
