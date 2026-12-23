@@ -1640,6 +1640,7 @@ function applyDraft() {
     !legal(draft, s.level, editBranch)
   )
     return;
+  if (viewed.branch !== editBranch) delete viewed.relic;
   viewed.branch = editBranch;
   viewed.build = structuredClone(draft);
   selectingBranch = editBranch < 0;
@@ -1899,10 +1900,13 @@ function refreshSkills() {
 }
 function makeEnemy(point, big = false, elite = false) {
   const z = s.zone;
+  const base = s.world
+    ? [0, 1430, 2150][s.world]
+    : 30 + levels[z] * 6 + z * z * 28;
   const max =
     s.raid > 0
-      ? Math.ceil(towerHp(s.raid) * (big ? 1 : elite ? 0.165 : 0.083))
-      : (30 + levels[z] * 6 + z * z * 28) * (big ? 10 : elite ? 2 : 1);
+      ? Math.ceil(towerHp(s.raid) * (big ? 1 : elite ? 0.113 : 0.057))
+      : base * (big ? 10 : elite ? 2 : 1);
   return { ...point, hp: max, max, big, elite, mark: 0, freeze: 0 };
 }
 const bounds = [
@@ -1929,7 +1933,7 @@ function terrain(randomize) {
   scenery();
 }
 function towerPopulation() {
-  const elite = s.raid % 5 === 4;
+  const elite = s.raid === 5;
   return bounds.map(([lo, hi], lane) => {
     const count = elite ? (lane ? 1 : 2) : lane ? 1 + pick(2) : 4 + pick(2);
     return Array.from({ length: count }, (_, i) =>
@@ -1946,7 +1950,19 @@ function spawn(big = false, keepPosition = false) {
   if (!keepPosition) stance = null;
   walking = false;
   round = 0;
-  const population = tower && !big ? towerPopulation() : populations[s.zone];
+  const population =
+    tower && !big
+      ? towerPopulation()
+      : !s.world
+        ? populations[s.zone]
+        : [
+            populations[5],
+            [Array.from({ length: 12 }, (_, i) => 17 + i * 19), [], []],
+            populations[4],
+            populations[2],
+            populations[3],
+            populations[0],
+          ][s.zone];
   const slots = population.flatMap((xs, lane) =>
     xs.map((x) => ({ lane, x, id: lane * 1000 + x })),
   );
@@ -1956,7 +1972,10 @@ function spawn(big = false, keepPosition = false) {
         makeEnemy(
           p,
           false,
-          tower ? s.raid % 5 === 4 : s.wave % 2 === 0 && i === 0,
+          tower
+            ? s.raid === 5 || (s.raid > 5 && i === 0)
+            : (s.wave % 2 === 0 && i === 0) ||
+                (s.world && s.zone === 4 && i === 2),
         ),
       );
   mob = enemies[0];
@@ -2010,7 +2029,7 @@ function aim() {
       dir = Math.sign(dx);
     }
   }
-  if (actions[1].shape === "突进") {
+  if (actions[1].shape === "突进" && activeRelic() !== 1) {
     const count = (from, d) =>
       enemies.filter(
         (m) =>
@@ -2093,10 +2112,22 @@ function inBasicRange() {
   );
 }
 function twinCenters(range) {
+  if (activeRelic() === 7) return [{ x: mob.x, lane: mob.lane }];
   const other = enemies.filter((m) => m.lane !== stance.lane);
   const density = (p) => other.filter((m) => distance(p, m) <= range).length;
   const anchor = other.sort((x, y) => density(y) - density(x))[0];
-  return (anchor ? [stance, anchor] : [stance]).map(({ x, lane }) => ({
+  const centers = anchor ? [stance, anchor] : [stance];
+  if (activeRelic() === 6) {
+    const far = enemies
+      .filter((m) => !centers.includes(m))
+      .sort(
+        (x, y) =>
+          Math.min(...centers.map((c) => distance(y, c))) -
+          Math.min(...centers.map((c) => distance(x, c))),
+      )[0];
+    if (far) centers.push(far);
+  }
+  return centers.map(({ x, lane }) => ({
     x,
     lane,
   }));
@@ -2115,6 +2146,8 @@ function targets(a, centers) {
     case "直线":
     case "突进":
     case "分路": {
+      if (a.shape === "突进" && activeRelic() === 1)
+        return distance(stance, mob) <= 38 ? [mob] : [];
       const ray = same
         .filter((m) => forward(m) >= 0 && forward(m) <= a.range)
         .sort((x, y) => forward(x) - forward(y));
@@ -2146,6 +2179,7 @@ function targets(a, centers) {
       );
     }
     case "双星": {
+      if (activeRelic() === 7) return [mob];
       centers ??= twinCenters(a.range);
       return enemies
         .filter((m) => centers.some((center) => distance(m, center) <= a.range))
@@ -2212,9 +2246,11 @@ function fireArrows(action, list, combo) {
       pierce ? 420 : 270,
     ),
   );
-  const copies = id === 2 ? 3 : 1;
+  const copies = id === 2 ? (activeRelic() === 9 ? 5 : 3) : 1;
+  const twice = id === 3 && activeRelic() === 8;
+  const cycle = flight * 2 + 100;
   const duration =
-    id === 3 ? flight * 2 + 100 : flight + (copies - 1) * arrowSpacing;
+    id === 3 ? cycle * (twice ? 2 : 1) : flight + (copies - 1) * arrowSpacing;
   const hits = [];
   for (const [index, target] of list.entries()) {
     const remote = id === 5 && target.lane !== from.lane;
@@ -2238,7 +2274,12 @@ function fireArrows(action, list, combo) {
         index,
         mark: i === copies - 1,
       });
-    if (id === 3) hits.push({ at: duration - at, target, back: true });
+    if (id === 3) hits.push({ at: cycle - at, target, back: true });
+    if (twice)
+      hits.push(
+        { at: cycle + at, target, repeat: true },
+        { at: duration - at, target, back: true },
+      );
   }
   hits.sort((a, b) => a.at - b.at);
   if (id === 4) sendFox(list[0]);
@@ -2251,6 +2292,8 @@ function fireArrows(action, list, combo) {
     flight,
     duration,
     copies,
+    twice,
+    cycle,
     hits,
     elapsed: 0,
     damage: 0,
@@ -2260,12 +2303,12 @@ function fireArrows(action, list, combo) {
   });
   if (id === 2) combat.follow = 0;
 }
-function arrowHit(shot, { target, index, back, mark }) {
+function arrowHit(shot, { target, index, back, mark, repeat }) {
   if (target.hp <= 0 || !enemies.includes(target)) return false;
   const { id, slot, n } = shot.action;
   const p = currentBuild().points;
   let amount = back ? 85 : shot.power / shot.copies;
-  if (!back) {
+  if (!back && !repeat) {
     if (slot === 1 && target.mark > round) {
       amount += 120 + (id === 5 ? p[11] * 15 : 0);
       target.mark = 0;
@@ -2279,6 +2322,8 @@ function arrowHit(shot, { target, index, back, mark }) {
       cd[0] = Math.max(0, cd[0] - p[11] * 300);
     }
   }
+  if (shot.twice) amount *= 0.7;
+  if (shot.copies === 5) amount *= 4 / 3;
   const applied = damage(target, amount, shot.combo, shot.from.x);
   if (mark && slot === 0 && n) target.mark = round + 6;
   // The healing cap and flat recovery apply once per cast, not per arrow.
@@ -2326,6 +2371,8 @@ function strike(action, now) {
     return true;
   }
   const effect = action && !offline ? showCast(action, list, centers) : null;
+  const relic = activeRelic();
+  let spread = false;
   let total = 0,
     bonus = 0,
     delay = 0;
@@ -2347,6 +2394,7 @@ function strike(action, now) {
     if (slot === 1 && j === 1 && p[4] && m.mark > round) {
       amount += 80 + 10 * p[4];
       delay = 1000;
+      if (relic === 4) spread = m;
       m.mark = 0;
       if (b === 0 && p[9]) c.charge = Math.min(3, c.charge + 1);
     }
@@ -2359,7 +2407,14 @@ function strike(action, now) {
       if (id === 1 && n >= 15) m.freeze = round + (m.big ? 0 : 2);
       if (slot >= 0) amount *= 1 + p[5] * 0.02;
     }
-    total += damage(m, amount, combo);
+    if (id === 3 && relic === 1) {
+      for (let hit = 0; hit < 3; hit++)
+        total += damage(m, amount * 0.65, combo);
+    } else {
+      if (relic === 7 && id === 5) amount *= 2;
+      if (relic === 5 && slot === 0 && m.mark > round) amount += 340;
+      total += damage(m, amount, combo);
+    }
     if (slot === 0 && n) m.mark = round + (j === 0 ? 5 : 6);
   }
   if (j === 0) {
@@ -2370,12 +2425,19 @@ function strike(action, now) {
       if (id === 5) s.hp += Math.floor((stat.hp * p[11]) / 100);
     }
     if (id === 3) {
-      dash = { x: list[list.length - 1].x };
+      if (relic !== 1) dash = { x: list[list.length - 1].x };
+      if (relic === 0 && list.some((m) => m.hp <= 0)) delay = durations[slot];
       walking = false;
       if (list.filter((m) => m.hp <= 0).length >= 2)
         cd[0] = Math.max(0, cd[0] - 300 * p[10]);
     }
   } else if (j === 1) {
+    if (spread)
+      for (const t of enemies
+        .filter((t) => t !== spread && t.hp > 0 && t.mark <= round)
+        .sort((a, b) => distance(a, spread) - distance(b, spread))
+        .slice(0, 2))
+        t.mark = round + 6;
     if (id === 2 && p[9]) c.charge = Math.min(3, c.charge + 1);
     if (id === 5) {
       if (p[10])
@@ -2387,7 +2449,13 @@ function strike(action, now) {
                 : 0))) /
             100,
         );
-      if (p[11]) c.pulse = { list, power: p[11] * 10, effect, left: 1000 };
+      if (p[11])
+        c.pulse = {
+          list,
+          power: p[11] * 10 * (relic === 7 ? 2 : 1),
+          effect,
+          left: 1000,
+        };
     }
     if (id === 1 && n >= 20)
       for (const m of list.filter((m) => m.hp <= 0))
@@ -2507,6 +2575,7 @@ function attackPose() {
   );
 }
 function tick(now = Date.now()) {
+  if (s.raid < 0) efficiency.seconds++;
   if (s.raid > 0 && round >= towerTime) {
     leaveTower(
       "第 " +
@@ -2527,18 +2596,26 @@ function tick(now = Date.now()) {
   const c = combat,
     p = currentBuild().points;
   if (player.job === 2 && player.branch === 1 && p[10] && round % 2 === 0) {
-    const prey = enemies.find((m) => m.lane !== stance.lane) || mob;
+    const prey =
+      activeRelic() === 11
+        ? mob
+        : enemies.find((m) => m.lane !== stance.lane) || mob;
     if (prey) {
       sendFox(prey);
-      damage(prey, (40 + p[10] * 5) * (1 + p[8] * 0.03));
+      const power = (40 + p[10] * 5) * (1 + p[8] * 0.03);
+      damage(prey, power * (activeRelic() === 11 ? 2 : 1));
+      if (activeRelic() === 10)
+        damage(enemies.find((t) => t !== prey) || prey, power * 0.7);
     }
   }
   if (c.until <= round) c.shield = 0;
   if (!jump && c.shield && player.job === 0 && player.branch === 1 && p[10]) {
-    for (const t of enemies
-      .filter((m) => distance(m, stance) <= 34)
-      .slice(0, 3))
-      damage(t, p[10] * 6);
+    if (activeRelic() === 3) damage(mob, p[10] * (player.wear[9] ? 36 : 27));
+    else
+      for (const t of enemies
+        .filter((m) => distance(m, stance) <= 34)
+        .slice(0, 3))
+        damage(t, p[10] * 6);
   }
   settle();
   if (c !== combat) return;
@@ -2573,10 +2650,16 @@ function tick(now = Date.now()) {
         1,
         Math.floor(
           (m.big && s.raid > 0
-            ? 60 + 4 * s.raid
+            ? s.world === 1
+              ? 132
+              : 190
             : s.raid > 0
-              ? (25 + 2 * s.raid) * (m.elite ? 1.4 : 1)
-              : (2 + s.zone * 6) * (m.big ? 2 : 1)) *
+              ? (25 + 3 * s.raid) *
+                (m.elite ? 1.4 : 1) *
+                (s.world === 2 ? 1.4 : 1)
+              : (s.world
+                  ? (s.world === 1 ? 38 : 56) * (s.zone === 3 ? 1.35 : 1)
+                  : 2 + s.zone * 6) * (m.big ? 2 : 1)) *
             (1 - stat.block),
         ) - stat.a[19],
       );
@@ -2586,6 +2669,9 @@ function tick(now = Date.now()) {
       }
       const absorb = Math.min(c.shield, hit);
       c.shield -= absorb;
+      if (absorb && !c.shield && activeRelic() === 2) {
+        for (const t of enemies) if (distance(t, stance) <= 65) damage(t, 200);
+      }
       s.hp -= hit - absorb;
     }
   }
@@ -2596,10 +2682,17 @@ function tick(now = Date.now()) {
         "第 " + s.raid + " 层战败 · 下次从 " + checkpoint() + " 层开始",
       );
     s.wave = 1;
-    if (!boss) s.zone = 0;
+    efficiency.deaths++;
+    if (!boss && !s.world && s.zone !== 0) {
+      s.zone = 0;
+      resetEfficiency();
+    }
     spawn();
     log("体力耗尽，已恢复 · " + zones[s.zone]);
-  } else if (s.auto && s.hp < stat.hp * 0.35) useSkill(2, now);
+  } else {
+    settle();
+    if (s.auto && s.hp < stat.hp * 0.35) useSkill(2, now);
+  }
 }
 
 let fox = null;
@@ -2644,23 +2737,34 @@ function drawFox(time, dt) {
     fox.h += (height - fox.h) * ease;
   }
   skyFox(fox.x, ground - 3 - fox.h, dir, time, !!a);
+  if (activeRelic() === 10 && currentBuild().points[10])
+    skyFox(
+      clamp(fox.x - dir * 17, 8, 232),
+      ground - 16 - fox.h,
+      dir,
+      time + 120,
+      !!a,
+    );
 }
 function drawArrows() {
   for (const shot of combat.shots) {
     if (!shot.visible) continue;
     const { from, to, flight, duration, action } = shot;
     for (let i = 0; i < shot.copies; i++) {
-      const t = shot.elapsed - i * arrowSpacing;
+      const t =
+        (shot.twice ? shot.elapsed % shot.cycle : shot.elapsed) -
+        i * arrowSpacing;
       const returning = action.id === 3;
       if (t < 0 || t > (returning ? duration : flight)) continue;
       const back = t > flight;
       const turn = clamp((t - flight) / 100, 0, 1);
-      const progress = back ? Math.min(1, (duration - t) / flight) : t / flight;
+      const progress = back
+        ? Math.min(1, (shot.cycle - t) / flight)
+        : t / flight;
       const dx = to.x - from.x;
       const dy = heightOf[from.lane] - heightOf[to.lane];
       const arc =
-        Math.min(9, Math.abs(dx) * 0.07) +
-        (shot.copies === 3 ? (i - 1) * 4 : 0);
+        Math.min(9, Math.abs(dx) * 0.07) + (i - (shot.copies - 1) / 2) * 4;
       const bend = arc * (1 - 1.65 * turn);
       const x = from.x + dx * progress;
       const y =
@@ -2708,7 +2812,10 @@ function drawTwinWard(effect, time) {
   }));
   c.save();
   c.globalAlpha = fade;
-  if (stars.length === 2) {
+  if (stars.length > 1) {
+    if (stars.length === 3)
+      for (const t of stars.slice(0, 2))
+        line(t.x, t.y, stars[2].x, stars[2].y, 1, "#c2ffff");
     const [a, b] = stars;
     line(a.x, a.y, b.x, b.y, 2, "#6151c0");
     line(a.x, a.y, b.x, b.y, 1, "#c2ffff");
@@ -2831,6 +2938,489 @@ function drawCast(time) {
 
 </script>
   <script>
+// World numbers are independent of the six map indices. Old catalog IDs never move.
+const worlds = ["普通", "困难", "噩梦"];
+const focuses = [
+  "强化卷轴",
+  "武器 · 副手",
+  "项链 · 戒指",
+  "帽子 · 上衣 · 裤子",
+  "手套 · 鞋子",
+  "披风 · 首领套装",
+];
+const focusParts = [[], [0, 9], [7, 8], [1, 2, 3], [4, 5], [6]];
+const towerLimit = 10,
+  towerTime = 30,
+  mapWaves = 4,
+  comboBonus = 0.5;
+const gearWorld = (d) => Math.max(0, d.z - 5);
+const gearLevel = (d) => (gearWorld(d) ? d.z * 10 : levels[d.z]);
+const gearSource = (d) =>
+  gearWorld(d)
+    ? worlds[gearWorld(d)] +
+      " · " +
+      zones[d.set ? 5 : focusParts.findIndex((ps) => ps.includes(d.p))]
+    : zones[d.z];
+const worldOpen = (w, v = s) =>
+  w === 0 ||
+  (v.level === 60 && (w === 1 || (w === 2 && v.towers?.[1] === towerLimit)));
+const checkpoint = () => s.towers[s.world] + 1;
+const floorKind = (n) =>
+  n === 10 ? "守门首领" : n === 5 ? "精英" : n > 5 ? "混合" : "群怪";
+const towerHp = (n) =>
+  Math.round((s.world === 1 ? 55500 : 82500) * (0.45 + 0.055 * n));
+const craftCost = (d) => 10 + d.z * 5;
+function raidDefaults(v) {
+  v.raid = -1;
+  v.wave ??= 1;
+  v.world ??= 0;
+  v.towers ??= [0, 0, 0];
+  v.elites ??= Array(12).fill(0);
+  v.bosses ??= Array(12).fill(0);
+  v.shards ??= [0, 0];
+  if (v.best || v.dust || v.slotRanks?.some(Boolean))
+    v.legacyTower = {
+      best: v.best || 0,
+      dust: v.dust || 0,
+      ranks: v.slotRanks || Array(10).fill(0),
+    };
+  delete v.best;
+  delete v.dust;
+  delete v.slotRanks;
+  for (const o of [
+    ...v.bag,
+    ...v.characters.flatMap((r) => Object.values(r.wear)),
+  ]) {
+    if (o.rank) {
+      o.lock = true;
+      delete o.rank;
+    }
+  }
+}
+function validWorldSave(v, int, list) {
+  const cap = v.level === 60 ? 10 : 0;
+  const counts = (xs, n) => list(xs, n, (x) => int(x));
+  return (
+    int(v.world ?? 0, 0, 2) &&
+    worldOpen(v.world ?? 0, v) &&
+    (v.towers === undefined ||
+      (list(v.towers, 3, (x) => int(x, 0, cap)) &&
+        !v.towers[0] &&
+        (!v.towers[2] || v.towers[1] === 10))) &&
+    (v.elites === undefined || counts(v.elites, 12)) &&
+    (v.bosses === undefined || counts(v.bosses, 12)) &&
+    (v.shards === undefined || counts(v.shards, 2)) &&
+    (v.legacyTower === undefined ||
+      (int(v.legacyTower?.best, 0, 30) &&
+        int(v.legacyTower.dust) &&
+        counts(v.legacyTower.ranks, 10)))
+  );
+}
+function addWorldCatalog() {
+  const templates = catalog.filter((d) => d.z === 5);
+  for (const w of [1, 2])
+    for (const d of templates)
+      catalog.push({
+        ...d,
+        z: 5 + w,
+        id: catalog.length,
+        name: (w === 1 ? "星辉" : "夜魇") + d.name.slice(2),
+      });
+}
+function allowedAffix(d, a) {
+  return d.job < 0 || a < 10 || a > 12 || a === [10, 12, 11][d.job];
+}
+function affixPool(d) {
+  return aff
+    .map((_, i) => i)
+    .filter(
+      (i) => allowedAffix(d, i) && (!gearWorld(d) || ![4, 8].includes(i)),
+    );
+}
+const rollMin = (d, q) => 1 + q + gearWorld(d);
+const rollMax = (d, q) => rollMin(d, q) + 2 + gearWorld(d);
+function randomGear(d, q) {
+  const w = gearWorld(d),
+    pool = affixPool(d);
+  const draw = () => pool.splice(pick(pool.length), 1)[0];
+  const roll = () => rollMin(d, q) + pick(rollMax(d, q) - rollMin(d, q) + 1);
+  return {
+    id: d.id,
+    q,
+    a: draw(),
+    v: roll(),
+    ...(w === 2 ? { a2: draw(), v2: roll() } : {}),
+    base: (d.p === 0 ? 8 : 2) * (d.z + 1) + q + pick(2) + (d.set ? 4 : 0),
+    used: 0,
+    plus: 0,
+    bonus: 0,
+  };
+}
+function validRolls(o, d, int) {
+  if (!gearWorld(d)) return o.a2 === undefined && o.v2 === undefined;
+  const valid = (a, v) =>
+    affixPool(d).includes(a) && int(v, rollMin(d, o.q), rollMax(d, o.q));
+  return (
+    valid(o.a, o.v) &&
+    (gearWorld(d) === 2
+      ? o.a2 !== o.a && valid(o.a2, o.v2)
+      : o.a2 === undefined && o.v2 === undefined)
+  );
+}
+function rolledStats(o) {
+  return o.a2 === undefined
+    ? [[o.a, o.v]]
+    : [
+        [o.a, o.v],
+        [o.a2, o.v2],
+      ];
+}
+function affixText([a, v]) {
+  return (
+    aff[a] +
+    " +" +
+    v +
+    ([0, 10, 11, 12, 15, 16, 19].includes(a) ? "" : "%") +
+    (a === 9 ? " · 触发时追加50%伤害" : "")
+  );
+}
+function targetDrop(d) {
+  return (
+    s.world > 0 &&
+    (s.zone === 5 ? d.set : focusParts[s.zone].includes(d.p) && !d.set)
+  );
+}
+function grantOre(w, n) {
+  if (w) s.shards[w - 1] += n;
+  else s.ore += n;
+}
+const material = (w) => (w ? worlds[w] + "碎片" : "碎片");
+const stock = (w) => (w ? s.shards[w - 1] : s.ore);
+const huntIndex = () => 6 * (s.world - 1) + s.zone;
+let efficiency;
+function resetEfficiency() {
+  efficiency = {
+    seconds: 0,
+    kills: 0,
+    bosses: 0,
+    bossTime: 0,
+    gear: 0,
+    target: 0,
+    scrolls: 0,
+    potions: 0,
+    deaths: 0,
+  };
+}
+resetEfficiency();
+function efficiencyText() {
+  const e = efficiency,
+    perHour = (x) =>
+      e.seconds ? fmt(Math.round((x * 3600) / e.seconds)) : "—";
+  return (
+    "本次战斗 " +
+    fmt(e.seconds) +
+    " 秒 · 击败 " +
+    e.kills +
+    " · 首领 " +
+    e.bosses +
+    " · 平均 " +
+    (e.bosses ? (e.bossTime / e.bosses).toFixed(1) + " 秒" : "—") +
+    "<br>装备 " +
+    e.gear +
+    " · 卷轴 " +
+    e.scrolls +
+    " · 用药 " +
+    e.potions +
+    " · 战败 " +
+    e.deaths +
+    "<br>每小时约 " +
+    perHour(e.kills) +
+    " 只" +
+    (s.world
+      ? " · " + focuses[s.zone] + " " + perHour(e.target) + " / 小时"
+      : "")
+  );
+}
+function recordScroll(i) {
+  s.scroll[i]++;
+  efficiency.scrolls++;
+  if (s.world && s.zone === 0) efficiency.target++;
+}
+function worldTabs(w, handler) {
+  return (
+    '<div class="profession">' +
+    worlds
+      .map((name, i) =>
+        btn(
+          name + (worldOpen(i) ? "" : " 🔒"),
+          handler + "(" + i + ")",
+          w !== i,
+          !worldOpen(i) || s.raid > 0,
+        ),
+      )
+      .join("") +
+    "</div>"
+  );
+}
+function changeWorld(w) {
+  if (!worldOpen(w) || s.raid > 0 || w === s.world) return;
+  travel(s.zone, w);
+  panel(3);
+}
+function bookWorld(w) {
+  if (!worldOpen(w)) return;
+  bookFocus = -1;
+  bookZone = w ? 5 + w : s.zone;
+  panel(4);
+}
+function raidPanel() {
+  const w = s.world,
+    n = checkpoint();
+  let text = card(
+    row(
+      "<b>" + worlds[w] + " · " + zones[s.zone] + "</b>",
+      btn("重置统计", "resetEfficiency();panel(3)", true),
+    ) +
+      "<small>" +
+      efficiencyText() +
+      "<br>每 " +
+      mapWaves +
+      " 波出现首领，换图重计。离线最多 8 小时。</small>",
+  );
+  if (s.level < 60) return text + card("Lv.60 开启困难世界与职业遗物");
+  text = worldTabs(w, "changeWorld") + text;
+  if (!w)
+    return (
+      text +
+      card(
+        "困难世界已开放，点击上方「困难」开始刷取 Lv.60 装备。" +
+          (s.legacyTower
+            ? "<br>旧塔纪念 · 通关 " +
+              s.legacyTower.best +
+              " 层，星砂 " +
+              fmt(s.legacyTower.dust) +
+              "。原升阶加成已退役。"
+            : ""),
+      )
+    );
+  const nLabel = s.raid > 0 ? s.raid : n;
+  return (
+    text +
+    card(
+      row(
+        "<b>" + worlds[w] + "风铃塔 · " + s.towers[w] + "/10</b>",
+        s.raid > 0
+          ? btn("退出爬塔", "leaveTower('已退出爬塔');closePanel()", true)
+          : n <= 10
+            ? btn("挑战第 " + n + " 层", "startTower()")
+            : w === 1
+              ? btn("前往噩梦", "changeWorld(2)")
+              : "已通关",
+      ) +
+        (n <= 10
+          ? "<small>第 " +
+            nLabel +
+            " 层 · " +
+            floorKind(nLabel) +
+            " · " +
+            towerTime +
+            " 秒" +
+            (nLabel === 10 ? " · 生命 " + fmt(towerHp(10)) : "") +
+            "<br>仅在线，自动下一层。失败从当前层重试，每层只领奖一次。<br>"
+          : "<small>") +
+        "1～9 层奖励卷轴和碎片，6～9 层额外获得极品装备。" +
+        (w === 1
+          ? "第 5 层推进遗物收集，通关开启噩梦世界。"
+          : "通关获得噩梦首领战利品。") +
+        "</small>",
+    )
+  );
+}
+let bookFocus = -1;
+function showDrops(k) {
+  bookFocus = s.world ? k : -1;
+  bookZone = s.world ? 5 + s.world : k;
+  panel(4);
+}
+function isFocused(d) {
+  return bookFocus === 5
+    ? d.set
+    : !d.set && focusParts[bookFocus]?.includes(d.p);
+}
+function newRelics(before) {
+  return relics
+    .filter((_, id) => !before[id] && relicProgress(id).open)
+    .map((r) => r[0]);
+}
+function advanceHunt(boss) {
+  const index = huntIndex(),
+    counts = boss ? s.bosses : s.elites;
+  const repeat = counts[index]++ > 0;
+  if (
+    !offline &&
+    counts[index] + counts[(index + 6) % 12] === (boss ? 8 : 30)
+  ) {
+    const unlocked = relics.filter(
+      (r, id) =>
+        r[2] === s.zone && id % 2 === Number(boss) && relicProgress(id).open,
+    );
+    if (unlocked.length)
+      toast("获得遗物 · " + unlocked.map((r) => r[0]).join("、"));
+  }
+  return repeat;
+}
+function mapPanel() {
+  return (
+    raidPanel() +
+    (!s.world
+      ? "<small>高于地图等级 10 级起经验递减，高出 16 级停止获得经验。</small>"
+      : "<small>六区同级，地图决定主要掉落。图鉴可用本世界碎片制作装备。</small>") +
+    zones
+      .map((z, k) =>
+        card(
+          row(
+            "<b>" +
+              (s.world ? k + 1 + "-1" : "Lv." + levels[k]) +
+              " " +
+              z +
+              "</b><br><small>" +
+              (s.world
+                ? focuses[k] +
+                  " · 首领 " +
+                  s.bosses[6 * (s.world - 1) + k] +
+                  " 次"
+                : s.won.includes(k)
+                  ? "首领已击败"
+                  : "首领未击败") +
+              "</small>",
+            btn("掉落", "showDrops(" + k + ")", true) +
+              btn(
+                s.zone === k ? (s.raid > 0 ? "回地图" : "当前") : "前往",
+                "travel(" + k + ")",
+                false,
+                s.level < levels[k] || (s.zone === k && s.raid < 0),
+              ),
+          ),
+        ),
+      )
+      .join("")
+  );
+}
+// Each pair belongs to one second-job branch. Progress belongs to the account.
+const relics = [
+  ["疾行战旗", "裂地突进击杀任意敌人时立即刷新。", 1],
+  ["断岳石", "裂地突进改为原地对单体连斩三次，每段 65% 原伤害。", 5],
+  ["碎盾之心", "护盾被击破时对周围敌人造成 200% 攻击伤害。", 3],
+  [
+    "铁棘徽记",
+    "护盾存在时集中反震当前目标，伤害为原反震的 4.5 倍，装备盾牌时为 6 倍。",
+    4,
+  ],
+  ["引燃火种", "群攻引爆星印时向两名未标记敌人传播星印。", 0],
+  [
+    "聚星棱镜",
+    "单体技能再次命中有星印的目标时引爆星印，追加 340% 攻击伤害。",
+    2,
+  ],
+  ["三辰仪", "双星结界额外覆盖一处远端目标。", 2],
+  ["孤星石", "双星结界合为单体轰击，初击和星核脉冲伤害翻倍。", 5],
+  ["回风之羽", "折返风矢多往返一次，每段伤害为原来的 70%。", 1],
+  ["猎鹰之眼", "追风连射从三箭变五箭，每箭造成原单箭伤害的 80%。", 4],
+  [
+    "双生铃",
+    "解锁伙伴扑击后，第二只飞狐同步扑击，伤害为原来的 70%，优先攻击另一只怪。",
+    0,
+  ],
+  ["同猎之牙", "伙伴扑击集中当前目标，伤害翻倍。", 3],
+];
+const matchesBranch = (r, id) =>
+  r.branch >= 0 && Math.floor(id / 2) === r.job * 2 + r.branch;
+function relicProgress(id, v = s) {
+  const zone = relics[id][2],
+    advanced = id % 2;
+  const kills = advanced ? v.bosses : v.elites;
+  const count = (kills?.[zone] || 0) + (kills?.[zone + 6] || 0),
+    need = advanced ? 8 : 30;
+  const tower = !advanced || v.towers?.[1] >= 5;
+  return {
+    open: v.level === 60 && tower && count >= need,
+    text:
+      "困难及以上 · " +
+      zones[zone] +
+      (advanced ? " 首领" : " 精英") +
+      " " +
+      Math.min(count, need) +
+      "/" +
+      need +
+      (advanced ? " · 困难塔 5 层" + (tower ? " ✓" : " 未过") : ""),
+  };
+}
+function activeRelic(r = player) {
+  return r.relic !== undefined && matchesBranch(r, r.relic) ? r.relic : -1;
+}
+function equipRelic(id) {
+  if (id === -1) delete viewed.relic;
+  else if (relics[id] && matchesBranch(viewed, id) && relicProgress(id).open)
+    viewed.relic = id;
+  else return;
+  if (viewed === player) {
+    refreshSkills();
+    aim();
+    resetEfficiency();
+  }
+  panel(12);
+}
+function relicPanel() {
+  const chosen = activeRelic(viewed);
+  const order = relics
+    .map((_, i) => i)
+    .sort(
+      (a, b) =>
+        Number(matchesBranch(viewed, b)) - Number(matchesBranch(viewed, a)),
+    );
+  return (
+    card(
+      "<b>" +
+        roleName(viewed) +
+        " · " +
+        (chosen < 0 ? "未佩戴遗物" : relics[chosen][0]) +
+        "</b><br>已收集 " +
+        order.filter((i) => relicProgress(i).open).length +
+        "/12 · 每角色一件<br><small>账号共享，离线累计。佩戴后需学会并启用对应技能或被动。重选分支自动卸下。</small>",
+    ) +
+    order
+      .map((id) => {
+        const [name, desc] = relics[id],
+          p = relicProgress(id),
+          match = matchesBranch(viewed, id);
+        return card(
+          row(
+            "<b>" +
+              (p.open ? "✓ " : "◇ ") +
+              name +
+              "</b> · " +
+              branches[Math.floor(id / 4)][Math.floor(id / 2) % 2],
+            match
+              ? btn(
+                  chosen === id ? "卸下" : "佩戴",
+                  "equipRelic(" + (chosen === id ? -1 : id) + ")",
+                  chosen === id,
+                  !p.open,
+                )
+              : "",
+          ) +
+            desc +
+            "<br><small>" +
+            p.text +
+            "</small>",
+        );
+      })
+      .join("")
+  );
+}
+
+</script>
+  <script>
 const jobs = ["战士", "法师", "弓手"],
   branches = [
     ["狂刃战士", "盾卫骑士"],
@@ -2905,37 +3495,6 @@ let s = data || {
   time: Date.now(),
 };
 
-const towerLimit = 30,
-  towerTime = 30,
-  mapWaves = 4,
-  comboBonus = 0.5;
-const towerHp = (n) => Math.round(18000 * 1.044 ** (n - 5));
-const checkpoint = () => Math.floor(s.best / 10) * 10 + 1;
-const floorKind = (n) => (n % 5 === 0 ? "首领" : n % 5 === 4 ? "精英" : "小怪");
-const spent = (n) => 10 * n * (n + 1);
-const firstReward = (n) => parts.length * 20 * n;
-function raidDefaults(v) {
-  // Runs are session-only. A reload resumes the player's normal map.
-  v.raid = -1;
-  v.wave ??= 1;
-  v.best ??= 0;
-  v.dust ??= 0;
-  if (v.slotRanks) return;
-  v.slotRanks = parts.map(() => 0);
-  for (const o of [
-    ...v.bag,
-    ...v.characters.flatMap((r) => Object.values(r.wear)),
-  ]) {
-    if (!o.rank) continue;
-    const p = def(o).p;
-    v.dust += spent(Math.min(o.rank, v.slotRanks[p]));
-    v.slotRanks[p] = Math.max(o.rank, v.slotRanks[p]);
-    delete o.rank;
-    o.lock = true;
-  }
-  // Legacy first clears already paid 26 per floor number.
-  for (let n = 1; n <= v.best; n++) v.dust += firstReward(n) - 26 * n;
-}
 s.keepCount ??= 3;
 // Merge retired 40% rolls into 70% rolls within the same equipment category.
 if (s.scroll.length === 12) {
@@ -3010,6 +3569,7 @@ for (let z = 0; z < 6; z++) {
     if (z % 2) for (const p of [1, 4]) armor(z, p, job, true);
   }
 }
+addWorldCatalog();
 function migrateGear() {
   if (s.gearVersion === 2) return;
   function convert(id) {
@@ -3072,9 +3632,9 @@ function gearType(d) {
 }
 const def = (o) => catalog[o.id];
 raidDefaults(s);
-function valueOfGear(o, rank = s.slotRanks[def(o).p]) {
+function valueOfGear(o) {
   const d = def(o),
-    base = o.base + o.bonus + rank * (d.p === 0 ? 3 : 1);
+    base = o.base + o.bonus;
   if (d.p === 0 && d.job === 0 && d.kind === "单手")
     return ["攻击", Math.ceil(base * 0.72)];
   if (d.kind === "治疗") return ["每击回血", base];
@@ -3086,25 +3646,12 @@ const nameOf = (o) =>
   colors[o.q] +
   '">' +
   "Lv." +
-  levels[def(o).z] +
+  gearLevel(def(o)) +
   " " +
   def(o).name +
   (o.plus ? " +" + o.plus : "") +
   "</span>";
-function make(d, q) {
-  let a = pick(20),
-    v = 1 + q + pick(3);
-  return {
-    id: d.id,
-    q,
-    a,
-    v,
-    base: (d.p === 0 ? 8 : 2) * (d.z + 1) + q + pick(2) + (d.set ? 4 : 0),
-    used: 0,
-    plus: 0,
-    bonus: 0,
-  };
-}
+const make = randomGear;
 function statsFor(wear, role = player) {
   const { job, branch } = role;
   let a = Array(20).fill(0),
@@ -3118,6 +3665,7 @@ function statsFor(wear, role = player) {
     else if (type === "生命") hp += v;
     else a[16] += v;
     a[o.a] += o.v;
+    if (o.a2 !== undefined) a[o.a2] += o.v2;
     if (d.set) {
       sets[d.z] = (sets[d.z] || 0) + 1;
       if (d.p === 8) a[5] += 10;
@@ -3233,6 +3781,8 @@ function readSave(text) {
       int(o.q, 0, 4) &&
       int(o.a, 0, aff.length - 1) &&
       int(o.v, 1, 1000) &&
+      validRolls(o, def(o), int) &&
+      worldOpen(gearWorld(def(o)), v) &&
       (o.rank === undefined ||
         (v.slotRanks === undefined && int(o.rank, 1, v.best ?? 0))) &&
       (o.repeatDrop === undefined || typeof o.repeatDrop === "boolean") &&
@@ -3251,7 +3801,7 @@ function readSave(text) {
           gear(o) &&
           String(def(o).p) === p &&
           (def(o).job < 0 || def(o).job === j) &&
-          levels[def(o).z] <= v.level,
+          (gearWorld(def(o)) ? v.level === 60 : levels[def(o).z] <= v.level),
       ) &&
       (!w[9] || j === 1 || (j === 0 && w[0] && def(w[0]).kind === "单手"))
     );
@@ -3268,6 +3818,10 @@ function readSave(text) {
             int(r.id, 1, v.nextId - 1) &&
             int(r.job, 0, 2) &&
             int(r.branch, -1, v.level >= 30 ? 1 : -1) &&
+            (r.relic === undefined ||
+              (int(r.relic, 0, 11) &&
+                matchesBranch(r, r.relic) &&
+                relicProgress(r.relic, v).open)) &&
             outfit(r.wear, r.job) &&
             (format === "windbell-v3"
               ? validPlans(r.trees, v.level)
@@ -3298,7 +3852,8 @@ function readSave(text) {
     v.gearVersion !== 2 ||
     !int(v.time, 1, 8640000000000000) ||
     !int(v.level, 1, 60) ||
-    !int(v.best ?? 0, 0, v.level === 60 ? towerLimit : 0) ||
+    !validWorldSave(v, int, list) ||
+    !int(v.best ?? 0, 0, v.level === 60 ? 30 : 0) ||
     !int(v.dust ?? 0) ||
     !int(v.wave ?? 1, 1, mapWaves + 1) ||
     (v.slotRanks !== undefined &&
@@ -3429,16 +3984,22 @@ function trimCopies(item) {
   const bases = ranked.filter(({ o }) => !o.used);
   const keep = new Set(bases.slice(0, s.keepCount).map(({ o }) => o));
   const fresh = aff.map(() => 0);
-  for (const { o } of bases.sort((a, b) => b.o.v - a.o.v)) {
-    if (++fresh[o.a] <= minimum) keep.add(o);
-  }
+  const rolls = bases.flatMap(({ o }) =>
+    rolledStats(o).map(([a, v]) => ({ o, a, v })),
+  );
+  for (const { o, a } of rolls.sort((x, y) => y.v - x.v))
+    if (++fresh[a] <= minimum) keep.add(o);
   // Only retained alternatives count against a finished piece with misses.
   const usable = aff.map(() => 0);
   const excess = new Set();
   for (const { o } of ranked) {
-    if (keep.has(o) || (spentWithFailures(o) && usable[o.a] < minimum))
-      usable[o.a]++;
-    else excess.add(o);
+    const stats = rolledStats(o);
+    if (
+      keep.has(o) ||
+      (spentWithFailures(o) && stats.some(([a]) => usable[a] < minimum))
+    ) {
+      for (const [a] of stats) usable[a]++;
+    } else excess.add(o);
   }
   if (excess.size) {
     for (const o of excess) sell(o);
@@ -3457,22 +4018,30 @@ function collect(o) {
 }
 function sell(o) {
   s.gold += (def(o).z + 1) * (o.q + 1) * 8;
-  s.ore++;
+  grantOre(gearWorld(def(o)), 1);
   sold++;
 }
 function drop(rare = false, repeatDrop = false) {
   let pool = catalog.filter(
     (d) =>
-      d.z === s.zone &&
+      d.z === (s.world ? s.world + 5 : s.zone) &&
       (rare ? d.set : !d.set) &&
       (d.job < 0 || d.job === player.job),
   );
 
+  if (s.world && !rare && focusParts[s.zone].length && pick(100) < 65) {
+    const focus = pool.filter(targetDrop);
+    if (focus.length) pool = focus;
+  }
   let n = pick(100);
   const loot = make(
     pool[pick(pool.length)],
     rare ? 3 + pick(2) : n < 15 ? 0 : n < 70 ? 1 : n < 92 ? 2 : n < 99 ? 3 : 4,
   );
+  if (s.raid < 0) {
+    efficiency.gear++;
+    if (targetDrop(def(loot))) efficiency.target++;
+  }
   if (repeatDrop) loot.repeatDrop = true;
   collect(loot);
 }
@@ -3495,6 +4064,8 @@ function reward(victim) {
     cash = Math.ceil(((7 + pick(6) + z * 5) * m * (100 + a[3] + a[13])) / 100);
   s.gold += cash;
   s.kills++;
+  efficiency.kills++;
+  if (victim.elite && s.world) advanceHunt(false);
   if (s.level < 60) s.exp += xp;
   else xp = 0;
   if (!offline)
@@ -3509,7 +4080,10 @@ function reward(victim) {
   while (s.exp >= need() && s.level < 60) {
     s.exp -= need();
     s.level++;
-    if (s.level === 60) s.exp = 0;
+    if (s.level === 60) {
+      s.exp = 0;
+      if (!offline) toast("困难世界已开放 · 点击地图切换");
+    }
     stat = recalc();
     s.hp = stat.hp;
     if (!offline)
@@ -3518,27 +4092,35 @@ function reward(victim) {
       );
   }
   if (boss) {
-    const repeat = s.won.includes(z);
-    if (!repeat) s.won.push(z);
+    const repeat = s.world ? advanceHunt(true) : s.won.includes(z);
+    if (!s.world && !repeat) s.won.push(z);
     raidKills++;
+    efficiency.bosses++;
+    efficiency.bossTime += round;
     drop(true, repeat);
-    s.ore += 5;
+    if (s.world && z === 5) drop(true, true);
+    grantOre(s.world, 5);
   } else if (s.kills === 1 || pick(100) < 15 + a[5]) drop();
-  if (boss || pick(100) < 9) {
+  if (boss || pick(100) < (s.world && z === 0 ? 24 : 9)) {
     let i = pick(s.scroll.length);
-    s.scroll[i]++;
+    recordScroll(i);
     log("获得　" + scrollName(i) + " ×1");
   }
 }
-function travel(i) {
+function travel(i, w = s.world) {
+  if (!worldOpen(w)) return;
   if (i < 0 || i >= 6) return panel(3);
   if (s.level < levels[i]) return toast("需要 Lv." + levels[i]);
-  if (s.zone === i && s.raid > 0) {
+  if (s.zone === i && w === s.world && s.raid > 0) {
     leaveTower("已退出爬塔");
     closePanel();
     return;
   }
   s.raid = -1;
+  s.world = w;
+  bookFocus = -1;
+  bookZone = w ? 5 + w : i;
+  resetEfficiency();
   s.zone = i;
   s.wave = 1;
   damageStacks.length = 0;
@@ -3550,31 +4132,50 @@ function travel(i) {
 }
 let raidKills = 0;
 function startTower() {
-  if (s.level < 60 || s.raid > 0 || s.best >= towerLimit) return;
+  if (!s.world || s.level < 60 || s.raid > 0 || checkpoint() > towerLimit)
+    return;
   s.raid = checkpoint();
   enterFloor();
   closePanel();
 }
 function enterFloor() {
   damageStacks.length = 0;
-  spawn(s.raid % 5 === 0);
+  spawn(s.raid === towerLimit);
   log("风铃塔 " + s.raid + " 层 · " + floorKind(s.raid));
 }
 function finishFloor() {
   const n = s.raid;
-  if (n > s.best) {
-    s.best = n;
-    s.dust += firstReward(n);
-    toast(
-      "首通 " +
-        n +
-        " 层 · 星砂 +" +
-        fmt(firstReward(n)) +
-        (n % 10 === 0 ? " · 进度已保存" : ""),
+  if (!s.world || n !== checkpoint()) return;
+  const before = relics.map((_, id) => relicProgress(id).open);
+  s.towers[s.world] = n;
+  if (n === towerLimit) {
+    drop(true);
+    return leaveTower(
+      s.world === 1
+        ? "击败守门人 · 噩梦已解锁，获得首领装备"
+        : "噩梦通关 · 获得首领装备",
     );
   }
-  if (n === towerLimit)
-    return leaveTower("风铃塔全部通关！星砂 +" + fmt(firstReward(n)));
+  const i = pick(9);
+  s.scroll[i] += 3;
+  grantOre(s.world, 10);
+  let reward = "首通 " + n + " 层 · " + scrollName(i) + " ×3 · 碎片 +10";
+  if (n >= 6) {
+    const choices = catalog.filter(
+      (d) =>
+        gearWorld(d) === s.world &&
+        !d.set &&
+        d.job === player.job &&
+        d.p === [0, 4, 2, 5][n - 6],
+    );
+    const loot = make(choices[pick(choices.length)], 4);
+    loot.lock = true;
+    collect(loot);
+    reward += " · 极品" + parts[def(loot).p];
+  }
+  const unlocked = newRelics(before);
+  if (unlocked.length) reward += " · 遗物 " + unlocked.join("、");
+  toast(reward);
   s.raid++;
   enterFloor();
   save();
@@ -3587,99 +4188,6 @@ function leaveTower(reason) {
   toast(reason);
   hud();
   save();
-}
-function raidPanel() {
-  const info = card(
-    "普通地图 · " +
-      (s.wave > mapWaves
-        ? "首领战"
-        : "第 " + s.wave + " / " + mapWaves + " 波") +
-      "<br><small>每清完 " +
-      mapWaves +
-      " 波自动挑战首领，离线也生效。首胜掉落保留，重复掉落按同名及词条择优。</small>",
-  );
-  if (s.level < 60) return info + card("风铃塔 · Lv.60 开放限时挑战与槽位升阶");
-  const n = checkpoint(),
-    done = s.best === towerLimit;
-  return (
-    card(
-      row(
-        "<b>风铃塔 · 已通关 " + s.best + " / " + towerLimit + " 层</b>",
-        "星砂 " + fmt(s.dust),
-      ) +
-        (done
-          ? "已全部通关"
-          : row(
-              s.raid > 0
-                ? "第 " + s.raid + " 层 · " + floorKind(s.raid)
-                : "从第 " + n + " 层出发",
-              s.raid > 0
-                ? btn("退出爬塔", "leaveTower('已退出爬塔');closePanel()", true)
-                : btn("开始爬塔", "startTower()"),
-            ) +
-            "<small>下一奖励 · 首通 " +
-            (s.best + 1) +
-            " 层获得 " +
-            fmt(firstReward(s.best + 1)) +
-            " 星砂，槽位上限升至 " +
-            (s.best + 1) +
-            " 阶。</small><br>") +
-        "<small>每层 " +
-        towerTime +
-        " 秒，清场自动前进。每 5 层遇首领，每 10 层保存起点。仅在线挑战，失败或退出后需手动开始，已通关层不重复发奖。</small>",
-    ) + info
-  );
-}
-function allSlotCost() {
-  return s.slotRanks.reduce((cost, n) => cost + spent(s.best) - spent(n), 0);
-}
-function ascendAll() {
-  const cost = allSlotCost();
-  if (!cost || cost > s.dust) return;
-  s.dust -= cost;
-  s.slotRanks.fill(s.best);
-  panel(10);
-  toast("全部槽位已升至 " + s.best + " 阶");
-}
-function ascend(p) {
-  const rank = s.slotRanks[p] + 1;
-  if (!Number.isInteger(rank) || rank > s.best || s.dust < rank * 20) return;
-  s.dust -= rank * 20;
-  s.slotRanks[p] = rank;
-  panel(page);
-  toast(parts[p] + "槽位已升至 " + rank + " 阶");
-}
-function ascentPanel(p) {
-  if (s.level < 60) return "";
-  const rank = s.slotRanks[p] + 1,
-    o = loadout()[p];
-  const preview = o
-    ? valueOfGear(o)[0] +
-      " " +
-      valueOfGear(o)[1] +
-      " → " +
-      valueOfGear(o, rank)[1]
-    : "空槽位";
-  return card(
-    row(
-      "<b>" + parts[p] + "槽位 · " + (rank - 1) + " / " + s.best + " 阶</b>",
-      "星砂 " + fmt(s.dust),
-    ) +
-      (rank > s.best
-        ? rank > towerLimit
-          ? "已达最高阶"
-          : "通关风铃塔第 " + rank + " 层解锁下一阶"
-        : row(
-            preview,
-            btn(
-              "升阶 · " + rank * 20 + " 星砂",
-              "ascend(" + p + ")",
-              false,
-              s.dust < rank * 20,
-            ),
-          )) +
-      "<br><small>全角色共享，换装保留。仅穿戴时生效，不消耗卷轴次数。</small>",
-  );
 }
 const icons = Object.fromEntries(
   [
@@ -3712,6 +4220,7 @@ const titles = [
   "换装",
   "装备",
   "新增角色",
+  "职业遗物",
 ];
 $("nav").innerHTML = [
   ["role", 0],
@@ -3742,6 +4251,7 @@ function useSkill(i, now) {
     const cost = Math.max(0, 15 - stat.a[18]);
     if (s.hp === stat.hp || s.gold < cost) return false;
     s.gold -= cost;
+    if (s.raid < 0) efficiency.potions++;
     s.hp = Math.min(stat.hp, s.hp + Math.ceil(stat.hp * 0.5));
   } else return requestAttack(i, now);
   cd[i] = now + durations[i];
@@ -3831,7 +4341,7 @@ function hud() {
         "-1</b> " +
         zones[s.zone] +
         (s.level === 60
-          ? " · 风铃塔 ›"
+          ? " · " + worlds[s.world] + " ›"
           : s.level >= levels[s.zone] + 16
             ? " · 换图"
             : " ›");
@@ -3925,13 +4435,8 @@ const desc = (o) =>
   parts[def(o).p] +
   " · " +
   valueOfGear(o).join(" +") +
-  (s.slotRanks[def(o).p] ? "（含槽位加成）" : "") +
   "<br>" +
-  aff[o.a] +
-  " +" +
-  o.v +
-  ([0, 10, 11, 12, 15, 16, 19].includes(o.a) ? "" : "%") +
-  (o.a === 9 ? " · 触发时追加50%伤害" : "") +
+  rolledStats(o).map(affixText).join(" · ") +
   (o.lock ? "　已锁定" : "") +
   "</small>";
 let displayedBag = [],
@@ -3965,6 +4470,7 @@ function closePanel() {
   pickerScroll = null;
   viewed = player;
   bookJob = player.job;
+  bookFocus = -1;
   selected = null;
   displayedBag = [];
   page = -1;
@@ -3997,6 +4503,7 @@ function addCharacter(job) {
 function switchCharacter(id) {
   player = viewed = s.characters.find((r) => r.id === id);
   s.activeId = id;
+  resetEfficiency();
   bookJob = player.job;
   refreshSkills();
   aim();
@@ -4092,7 +4599,7 @@ function canWear(o) {
   const d = def(o);
   return (
     (d.job < 0 || d.job === viewed.job) &&
-    levels[d.z] <= s.level &&
+    (gearWorld(d) ? worldOpen(gearWorld(d)) : levels[d.z] <= s.level) &&
     (d.p !== 9 || !offhandReason())
   );
 }
@@ -4186,7 +4693,6 @@ function picker(p) {
       )
     : card("当前未装备");
   html +=
-    ascentPanel(p) +
     btn(
       "可强化 · 按潜力",
       "compareBy='baseDelta';panel(9)",
@@ -4206,7 +4712,7 @@ function picker(p) {
           compareBy === "baseDelta"
             ? "暂无可强化的" + parts[p] + "，可切换到全部查看成品。"
             : "背包暂无可用的" + parts[p],
-          btn("查看来源", "bookZone=s.zone;panel(4)", true),
+          btn("查看来源", "bookZone=s.world?5+s.world:s.zone;panel(4)", true),
         ),
       )
     );
@@ -4304,11 +4810,17 @@ function forge(i) {
 }
 function craft(id) {
   let d = catalog[id],
-    cost = 10 + d.z * 5;
-  if (d.set || levels[d.z] > s.level || (d.job >= 0 && d.job !== bookJob))
+    cost = craftCost(d),
+    w = gearWorld(d);
+  if (
+    d.set ||
+    !worldOpen(w) ||
+    (!w && levels[d.z] > s.level) ||
+    (d.job >= 0 && d.job !== bookJob)
+  )
     return;
-  if (s.ore < cost) return toast("材料不足");
-  s.ore -= cost;
+  if (stock(w) < cost) return toast("材料不足");
+  grantOre(w, -cost);
   craftScroll = $("sheet").scrollTop;
   selected = make(d, 2 + pick(3));
   s.bag.push(selected);
@@ -4397,8 +4909,10 @@ function bagPanel() {
         displayedBag.length +
         " / " +
         s.bag.length +
-        " 件　碎片 " +
-        s.ore,
+        " 件　" +
+        material(s.world) +
+        " " +
+        stock(s.world),
       btn("重置筛选", "resetFilters();showBagPage(0)", true),
     ) +
     '<div class="bag-filters">' +
@@ -4407,7 +4921,7 @@ function bagPanel() {
     filterMenu(
       "z",
       "等级",
-      levels.map((l) => "Lv." + l),
+      [...levels, 60, 70].map((l) => "Lv." + l),
     ) +
     filterMenu("q", "品质", quality) +
     "</div>" +
@@ -4448,7 +4962,7 @@ function bagPanel() {
     nav
   );
 }
-let bookZone = 0,
+let bookZone = s.world ? 5 + s.world : 0,
   report = "";
 function sheetBack(i) {
   const back = (label, action) =>
@@ -4459,6 +4973,7 @@ function sheetBack(i) {
     "</button>";
   if (i === 11 || (rosterScroll !== null && (i === 10 || i === 2)))
     return back("角色列表", "leaveSheet(true)");
+  if (i === 12) return back("装备", "panel(10)");
   if (i === 9) return back("装备", "panel(10)");
   if (i === 7)
     return forgeFromPicker
@@ -4525,6 +5040,7 @@ function panel(i) {
             "</small></button>",
         )
         .join("");
+  if (i === 12) t = relicPanel();
   if (i === 10) {
     const shown = statsFor(w, viewed);
     t = card(
@@ -4543,25 +5059,22 @@ function panel(i) {
         ][viewed.job] +
         "</small>",
     );
-    const cost = allSlotCost();
-    if (cost)
+    if (s.level === 60)
       t += card(
         row(
-          "星砂 " + fmt(s.dust),
-          btn(
-            "全部升至 " + s.best + " 阶 · " + fmt(cost) + " 星砂",
-            "ascendAll()",
-            false,
-            cost > s.dust,
-          ),
-        ) + "<small>全角色共享，换装保留。也可点槽位单独升阶。</small>",
+          "<b>遗物 · " +
+            (activeRelic(viewed) < 0 ? "未佩戴" : relics[viewed.relic][0]) +
+            "</b><br><small>已收集 " +
+            relics.filter((_, id) => relicProgress(id).open).length +
+            " / 12</small>",
+          btn("职业遗物", "panel(12)", true),
+        ),
       );
     t +=
       '<div class="gear-grid">' +
       slotOrder
         .map((k) => {
-          const part =
-            parts[k] + (s.slotRanks[k] ? " " + s.slotRanks[k] + "阶" : "");
+          const part = parts[k];
           if (k === 9 && offhandReason())
             return (
               '<button disabled class="card"><b>副手</b><br><small>' +
@@ -4603,75 +5116,85 @@ function panel(i) {
   if (i === 9) t = picker(activePart);
   if (i === 1) t = bagPanel();
   if (i === 2) t = skillPanel();
-  if (i === 3)
-    t =
-      raidPanel() +
-      "<small>高于地图等级 10 级起经验逐步减少，高出 16 级后停止获得经验。首领战败后从当前地图第一波重新开始。</small>" +
-      zones
-        .map((z, k) =>
-          card(
-            row(
-              "<b>Lv." +
-                levels[k] +
-                " " +
-                z +
-                "</b><br><small>" +
-                (s.won.includes(k) ? "首领已击败" : "首领未击败") +
-                "</small>",
-              btn("掉落", "bookZone=" + k + ";panel(4)", true) +
-                btn(
-                  s.zone === k ? (s.raid > 0 ? "回地图" : "当前") : "前往",
-                  "travel(" + k + ")",
-                  false,
-                  s.level < levels[k] || (s.zone === k && s.raid < 0),
-                ),
-            ),
-          ),
-        )
-        .join("");
+  if (i === 3) t = mapPanel();
   if (i === 4) {
+    const bw = Math.max(0, bookZone - 5);
     const visible = catalog.filter(
       (x) => x.z === bookZone && (x.job < 0 || x.job === bookJob),
     );
+    if (bw && bookFocus >= 0)
+      visible.sort((a, b) => Number(isFocused(b)) - Number(isFocused(a)));
     t =
+      (s.level === 60 ? worldTabs(bw, "bookWorld") : "") +
       '<div class="profession">' +
       jobs
         .map((job, k) => btn(job, "bookTab(" + k + ")", k !== bookJob))
         .join("") +
       "</div>" +
       row(
-        btn("‹", "bookZone=(bookZone+5)%6;panel(4)", true),
-        zones[bookZone] +
+        bw
+          ? "<b>" + worlds[bw] + "</b>"
+          : btn("‹", "bookZone=(bookZone+5)%6;panel(4)", true),
+        (bw ? "Lv." + 10 * bookZone : zones[bookZone]) +
           "　收集 " +
           visible.filter((x) => s.seen.includes(x.id)).length +
           "/" +
           visible.length +
-          btn("›", "bookZone=(bookZone+1)%6;panel(4)", true),
+          (bw ? "" : btn("›", "bookZone=(bookZone+1)%6;panel(4)", true)),
       ) +
-      "碎片 " +
-      s.ore +
+      (bw && bookFocus >= 0
+        ? card(
+            row(
+              "<b>" + zones[bookFocus] + " · " + focuses[bookFocus] + "</b>",
+              btn(
+                "前往挂机",
+                "travel(" + bookFocus + "," + bw + ")",
+                true,
+                bookFocus === s.zone && bw === s.world,
+              ),
+            ) + "<small>其他部位也有机会掉落，首领套装仅首领掉落。</small>",
+          )
+        : "") +
+      material(bw) +
+      " " +
+      stock(bw) +
+      (bw
+        ? " · " +
+          bw +
+          " 词条，每条 " +
+          rollMin(visible[0], 0) +
+          "～" +
+          rollMax(visible[0], 4)
+        : "") +
       "　<small>同区首领装备 2 件攻击 +10，3 件暴击 +10%。首领戒指寻宝 +10%。</small>" +
       visible
         .map((x) =>
           card(
             row(
-              (s.seen.includes(x.id) ? "✓ " : "◇ ") +
+              (bw && bookFocus >= 0 && isFocused(x) ? "<b>高概率 </b>" : "") +
+                (s.seen.includes(x.id) ? "✓ " : "◇ ") +
                 "Lv." +
-                levels[x.z] +
+                gearLevel(x) +
                 " " +
                 x.name +
                 "<br><small>" +
                 gearType(x) +
                 " · " +
                 (x.set ? "首领专属" : "芽团掉落") +
+                (bw ? " · 推荐 " + gearSource(x) : "") +
                 "</small>",
               x.set
-                ? btn("前往", "travel(" + bookZone + ")", true)
+                ? btn(
+                    "前往",
+                    "travel(" + (bw ? 5 : bookZone) + "," + bw + ")",
+                    true,
+                  )
                 : btn(
-                    "制作 " + (10 + 5 * x.z),
+                    "制作 " + craftCost(x),
                     "craft(" + x.id + ")",
                     true,
-                    s.level < levels[x.z] || (bookJob !== x.job && x.job >= 0),
+                    (!bw && s.level < levels[x.z]) ||
+                      (bookJob !== x.job && x.job >= 0),
                   ),
             ),
           ),
@@ -4733,8 +5256,13 @@ function panel(i) {
         "<br>" +
         desc(o) +
         "<br>来源　" +
-        zones[d.z] +
+        gearSource(d) +
         (d.set ? " · 首领" : "") +
+        "<br><small>该品质词条范围 " +
+        rollMin(d, o.q) +
+        "～" +
+        rollMax(d, o.q) +
+        "</small>" +
         "<br>强化 " +
         o.plus +
         " 次成功　剩余 " +
@@ -4816,7 +5344,7 @@ function panel(i) {
     titles[i] +
     (i === 4
       ? " · " + jobs[bookJob]
-      : [2, 6, 7, 9, 10].includes(i)
+      : [2, 6, 7, 9, 10, 12].includes(i)
         ? " · #" + viewed.id + (player !== viewed ? " 备用" : "")
         : "") +
     '<button onclick="leaveSheet()">✕</button></h3>' +
@@ -5039,10 +5567,12 @@ function draw(t) {
 function resume(seconds) {
   if (seconds < 30) return;
   if ($("decision").open) $("decision").close("cancel");
+  const before = relics.map((_, id) => relicProgress(id).open);
   let n = s.kills,
     g = s.gold,
     l = s.level;
   raidKills = 0;
+  resetEfficiency();
   s.raid = -1;
   damageStacks.length = 0;
   offline = true;
@@ -5073,7 +5603,14 @@ function resume(seconds) {
     drops +
     " 件 · 自动处理 " +
     sold +
-    " 件";
+    " 件<br><small>" +
+    efficiencyText() +
+    "</small>";
+  if (l < 60 && s.level === 60)
+    report += "<br><b>困难世界已开放 · 点击地图切换</b>";
+  const unlocked = newRelics(before);
+  if (unlocked.length)
+    report += "<br><b>获得遗物 · " + unlocked.join("、") + "</b>";
   panel(8);
 }
 scenery();

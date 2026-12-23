@@ -65,10 +65,13 @@ function refreshSkills() {
 }
 function makeEnemy(point, big = false, elite = false) {
   const z = s.zone;
+  const base = s.world
+    ? [0, 1430, 2150][s.world]
+    : 30 + levels[z] * 6 + z * z * 28;
   const max =
     s.raid > 0
-      ? Math.ceil(towerHp(s.raid) * (big ? 1 : elite ? 0.165 : 0.083))
-      : (30 + levels[z] * 6 + z * z * 28) * (big ? 10 : elite ? 2 : 1);
+      ? Math.ceil(towerHp(s.raid) * (big ? 1 : elite ? 0.113 : 0.057))
+      : base * (big ? 10 : elite ? 2 : 1);
   return { ...point, hp: max, max, big, elite, mark: 0, freeze: 0 };
 }
 const bounds = [
@@ -95,7 +98,7 @@ function terrain(randomize) {
   scenery();
 }
 function towerPopulation() {
-  const elite = s.raid % 5 === 4;
+  const elite = s.raid === 5;
   return bounds.map(([lo, hi], lane) => {
     const count = elite ? (lane ? 1 : 2) : lane ? 1 + pick(2) : 4 + pick(2);
     return Array.from({ length: count }, (_, i) =>
@@ -112,7 +115,19 @@ function spawn(big = false, keepPosition = false) {
   if (!keepPosition) stance = null;
   walking = false;
   round = 0;
-  const population = tower && !big ? towerPopulation() : populations[s.zone];
+  const population =
+    tower && !big
+      ? towerPopulation()
+      : !s.world
+        ? populations[s.zone]
+        : [
+            populations[5],
+            [Array.from({ length: 12 }, (_, i) => 17 + i * 19), [], []],
+            populations[4],
+            populations[2],
+            populations[3],
+            populations[0],
+          ][s.zone];
   const slots = population.flatMap((xs, lane) =>
     xs.map((x) => ({ lane, x, id: lane * 1000 + x })),
   );
@@ -122,7 +137,10 @@ function spawn(big = false, keepPosition = false) {
         makeEnemy(
           p,
           false,
-          tower ? s.raid % 5 === 4 : s.wave % 2 === 0 && i === 0,
+          tower
+            ? s.raid === 5 || (s.raid > 5 && i === 0)
+            : (s.wave % 2 === 0 && i === 0) ||
+                (s.world && s.zone === 4 && i === 2),
         ),
       );
   mob = enemies[0];
@@ -176,7 +194,7 @@ function aim() {
       dir = Math.sign(dx);
     }
   }
-  if (actions[1].shape === "突进") {
+  if (actions[1].shape === "突进" && activeRelic() !== 1) {
     const count = (from, d) =>
       enemies.filter(
         (m) =>
@@ -259,10 +277,22 @@ function inBasicRange() {
   );
 }
 function twinCenters(range) {
+  if (activeRelic() === 7) return [{ x: mob.x, lane: mob.lane }];
   const other = enemies.filter((m) => m.lane !== stance.lane);
   const density = (p) => other.filter((m) => distance(p, m) <= range).length;
   const anchor = other.sort((x, y) => density(y) - density(x))[0];
-  return (anchor ? [stance, anchor] : [stance]).map(({ x, lane }) => ({
+  const centers = anchor ? [stance, anchor] : [stance];
+  if (activeRelic() === 6) {
+    const far = enemies
+      .filter((m) => !centers.includes(m))
+      .sort(
+        (x, y) =>
+          Math.min(...centers.map((c) => distance(y, c))) -
+          Math.min(...centers.map((c) => distance(x, c))),
+      )[0];
+    if (far) centers.push(far);
+  }
+  return centers.map(({ x, lane }) => ({
     x,
     lane,
   }));
@@ -281,6 +311,8 @@ function targets(a, centers) {
     case "直线":
     case "突进":
     case "分路": {
+      if (a.shape === "突进" && activeRelic() === 1)
+        return distance(stance, mob) <= 38 ? [mob] : [];
       const ray = same
         .filter((m) => forward(m) >= 0 && forward(m) <= a.range)
         .sort((x, y) => forward(x) - forward(y));
@@ -312,6 +344,7 @@ function targets(a, centers) {
       );
     }
     case "双星": {
+      if (activeRelic() === 7) return [mob];
       centers ??= twinCenters(a.range);
       return enemies
         .filter((m) => centers.some((center) => distance(m, center) <= a.range))
@@ -378,9 +411,11 @@ function fireArrows(action, list, combo) {
       pierce ? 420 : 270,
     ),
   );
-  const copies = id === 2 ? 3 : 1;
+  const copies = id === 2 ? (activeRelic() === 9 ? 5 : 3) : 1;
+  const twice = id === 3 && activeRelic() === 8;
+  const cycle = flight * 2 + 100;
   const duration =
-    id === 3 ? flight * 2 + 100 : flight + (copies - 1) * arrowSpacing;
+    id === 3 ? cycle * (twice ? 2 : 1) : flight + (copies - 1) * arrowSpacing;
   const hits = [];
   for (const [index, target] of list.entries()) {
     const remote = id === 5 && target.lane !== from.lane;
@@ -404,7 +439,12 @@ function fireArrows(action, list, combo) {
         index,
         mark: i === copies - 1,
       });
-    if (id === 3) hits.push({ at: duration - at, target, back: true });
+    if (id === 3) hits.push({ at: cycle - at, target, back: true });
+    if (twice)
+      hits.push(
+        { at: cycle + at, target, repeat: true },
+        { at: duration - at, target, back: true },
+      );
   }
   hits.sort((a, b) => a.at - b.at);
   if (id === 4) sendFox(list[0]);
@@ -417,6 +457,8 @@ function fireArrows(action, list, combo) {
     flight,
     duration,
     copies,
+    twice,
+    cycle,
     hits,
     elapsed: 0,
     damage: 0,
@@ -426,12 +468,12 @@ function fireArrows(action, list, combo) {
   });
   if (id === 2) combat.follow = 0;
 }
-function arrowHit(shot, { target, index, back, mark }) {
+function arrowHit(shot, { target, index, back, mark, repeat }) {
   if (target.hp <= 0 || !enemies.includes(target)) return false;
   const { id, slot, n } = shot.action;
   const p = currentBuild().points;
   let amount = back ? 85 : shot.power / shot.copies;
-  if (!back) {
+  if (!back && !repeat) {
     if (slot === 1 && target.mark > round) {
       amount += 120 + (id === 5 ? p[11] * 15 : 0);
       target.mark = 0;
@@ -445,6 +487,8 @@ function arrowHit(shot, { target, index, back, mark }) {
       cd[0] = Math.max(0, cd[0] - p[11] * 300);
     }
   }
+  if (shot.twice) amount *= 0.7;
+  if (shot.copies === 5) amount *= 4 / 3;
   const applied = damage(target, amount, shot.combo, shot.from.x);
   if (mark && slot === 0 && n) target.mark = round + 6;
   // The healing cap and flat recovery apply once per cast, not per arrow.
@@ -492,6 +536,8 @@ function strike(action, now) {
     return true;
   }
   const effect = action && !offline ? showCast(action, list, centers) : null;
+  const relic = activeRelic();
+  let spread = false;
   let total = 0,
     bonus = 0,
     delay = 0;
@@ -513,6 +559,7 @@ function strike(action, now) {
     if (slot === 1 && j === 1 && p[4] && m.mark > round) {
       amount += 80 + 10 * p[4];
       delay = 1000;
+      if (relic === 4) spread = m;
       m.mark = 0;
       if (b === 0 && p[9]) c.charge = Math.min(3, c.charge + 1);
     }
@@ -525,7 +572,14 @@ function strike(action, now) {
       if (id === 1 && n >= 15) m.freeze = round + (m.big ? 0 : 2);
       if (slot >= 0) amount *= 1 + p[5] * 0.02;
     }
-    total += damage(m, amount, combo);
+    if (id === 3 && relic === 1) {
+      for (let hit = 0; hit < 3; hit++)
+        total += damage(m, amount * 0.65, combo);
+    } else {
+      if (relic === 7 && id === 5) amount *= 2;
+      if (relic === 5 && slot === 0 && m.mark > round) amount += 340;
+      total += damage(m, amount, combo);
+    }
     if (slot === 0 && n) m.mark = round + (j === 0 ? 5 : 6);
   }
   if (j === 0) {
@@ -536,12 +590,19 @@ function strike(action, now) {
       if (id === 5) s.hp += Math.floor((stat.hp * p[11]) / 100);
     }
     if (id === 3) {
-      dash = { x: list[list.length - 1].x };
+      if (relic !== 1) dash = { x: list[list.length - 1].x };
+      if (relic === 0 && list.some((m) => m.hp <= 0)) delay = durations[slot];
       walking = false;
       if (list.filter((m) => m.hp <= 0).length >= 2)
         cd[0] = Math.max(0, cd[0] - 300 * p[10]);
     }
   } else if (j === 1) {
+    if (spread)
+      for (const t of enemies
+        .filter((t) => t !== spread && t.hp > 0 && t.mark <= round)
+        .sort((a, b) => distance(a, spread) - distance(b, spread))
+        .slice(0, 2))
+        t.mark = round + 6;
     if (id === 2 && p[9]) c.charge = Math.min(3, c.charge + 1);
     if (id === 5) {
       if (p[10])
@@ -553,7 +614,13 @@ function strike(action, now) {
                 : 0))) /
             100,
         );
-      if (p[11]) c.pulse = { list, power: p[11] * 10, effect, left: 1000 };
+      if (p[11])
+        c.pulse = {
+          list,
+          power: p[11] * 10 * (relic === 7 ? 2 : 1),
+          effect,
+          left: 1000,
+        };
     }
     if (id === 1 && n >= 20)
       for (const m of list.filter((m) => m.hp <= 0))
@@ -673,6 +740,7 @@ function attackPose() {
   );
 }
 function tick(now = Date.now()) {
+  if (s.raid < 0) efficiency.seconds++;
   if (s.raid > 0 && round >= towerTime) {
     leaveTower(
       "第 " +
@@ -693,18 +761,26 @@ function tick(now = Date.now()) {
   const c = combat,
     p = currentBuild().points;
   if (player.job === 2 && player.branch === 1 && p[10] && round % 2 === 0) {
-    const prey = enemies.find((m) => m.lane !== stance.lane) || mob;
+    const prey =
+      activeRelic() === 11
+        ? mob
+        : enemies.find((m) => m.lane !== stance.lane) || mob;
     if (prey) {
       sendFox(prey);
-      damage(prey, (40 + p[10] * 5) * (1 + p[8] * 0.03));
+      const power = (40 + p[10] * 5) * (1 + p[8] * 0.03);
+      damage(prey, power * (activeRelic() === 11 ? 2 : 1));
+      if (activeRelic() === 10)
+        damage(enemies.find((t) => t !== prey) || prey, power * 0.7);
     }
   }
   if (c.until <= round) c.shield = 0;
   if (!jump && c.shield && player.job === 0 && player.branch === 1 && p[10]) {
-    for (const t of enemies
-      .filter((m) => distance(m, stance) <= 34)
-      .slice(0, 3))
-      damage(t, p[10] * 6);
+    if (activeRelic() === 3) damage(mob, p[10] * (player.wear[9] ? 36 : 27));
+    else
+      for (const t of enemies
+        .filter((m) => distance(m, stance) <= 34)
+        .slice(0, 3))
+        damage(t, p[10] * 6);
   }
   settle();
   if (c !== combat) return;
@@ -739,10 +815,16 @@ function tick(now = Date.now()) {
         1,
         Math.floor(
           (m.big && s.raid > 0
-            ? 60 + 4 * s.raid
+            ? s.world === 1
+              ? 132
+              : 190
             : s.raid > 0
-              ? (25 + 2 * s.raid) * (m.elite ? 1.4 : 1)
-              : (2 + s.zone * 6) * (m.big ? 2 : 1)) *
+              ? (25 + 3 * s.raid) *
+                (m.elite ? 1.4 : 1) *
+                (s.world === 2 ? 1.4 : 1)
+              : (s.world
+                  ? (s.world === 1 ? 38 : 56) * (s.zone === 3 ? 1.35 : 1)
+                  : 2 + s.zone * 6) * (m.big ? 2 : 1)) *
             (1 - stat.block),
         ) - stat.a[19],
       );
@@ -752,6 +834,9 @@ function tick(now = Date.now()) {
       }
       const absorb = Math.min(c.shield, hit);
       c.shield -= absorb;
+      if (absorb && !c.shield && activeRelic() === 2) {
+        for (const t of enemies) if (distance(t, stance) <= 65) damage(t, 200);
+      }
       s.hp -= hit - absorb;
     }
   }
@@ -762,10 +847,17 @@ function tick(now = Date.now()) {
         "第 " + s.raid + " 层战败 · 下次从 " + checkpoint() + " 层开始",
       );
     s.wave = 1;
-    if (!boss) s.zone = 0;
+    efficiency.deaths++;
+    if (!boss && !s.world && s.zone !== 0) {
+      s.zone = 0;
+      resetEfficiency();
+    }
     spawn();
     log("体力耗尽，已恢复 · " + zones[s.zone]);
-  } else if (s.auto && s.hp < stat.hp * 0.35) useSkill(2, now);
+  } else {
+    settle();
+    if (s.auto && s.hp < stat.hp * 0.35) useSkill(2, now);
+  }
 }
 
 let fox = null;
@@ -810,23 +902,34 @@ function drawFox(time, dt) {
     fox.h += (height - fox.h) * ease;
   }
   skyFox(fox.x, ground - 3 - fox.h, dir, time, !!a);
+  if (activeRelic() === 10 && currentBuild().points[10])
+    skyFox(
+      clamp(fox.x - dir * 17, 8, 232),
+      ground - 16 - fox.h,
+      dir,
+      time + 120,
+      !!a,
+    );
 }
 function drawArrows() {
   for (const shot of combat.shots) {
     if (!shot.visible) continue;
     const { from, to, flight, duration, action } = shot;
     for (let i = 0; i < shot.copies; i++) {
-      const t = shot.elapsed - i * arrowSpacing;
+      const t =
+        (shot.twice ? shot.elapsed % shot.cycle : shot.elapsed) -
+        i * arrowSpacing;
       const returning = action.id === 3;
       if (t < 0 || t > (returning ? duration : flight)) continue;
       const back = t > flight;
       const turn = clamp((t - flight) / 100, 0, 1);
-      const progress = back ? Math.min(1, (duration - t) / flight) : t / flight;
+      const progress = back
+        ? Math.min(1, (shot.cycle - t) / flight)
+        : t / flight;
       const dx = to.x - from.x;
       const dy = heightOf[from.lane] - heightOf[to.lane];
       const arc =
-        Math.min(9, Math.abs(dx) * 0.07) +
-        (shot.copies === 3 ? (i - 1) * 4 : 0);
+        Math.min(9, Math.abs(dx) * 0.07) + (i - (shot.copies - 1) / 2) * 4;
       const bend = arc * (1 - 1.65 * turn);
       const x = from.x + dx * progress;
       const y =
@@ -874,7 +977,10 @@ function drawTwinWard(effect, time) {
   }));
   c.save();
   c.globalAlpha = fade;
-  if (stars.length === 2) {
+  if (stars.length > 1) {
+    if (stars.length === 3)
+      for (const t of stars.slice(0, 2))
+        line(t.x, t.y, stars[2].x, stars[2].y, 1, "#c2ffff");
     const [a, b] = stars;
     line(a.x, a.y, b.x, b.y, 2, "#6151c0");
     line(a.x, a.y, b.x, b.y, 1, "#c2ffff");

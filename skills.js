@@ -379,6 +379,7 @@ function applyDraft() {
     !legal(draft, s.level, editBranch)
   )
     return;
+  if (viewed.branch !== editBranch) delete viewed.relic;
   viewed.branch = editBranch;
   viewed.build = structuredClone(draft);
   selectingBranch = editBranch < 0;

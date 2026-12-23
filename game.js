@@ -72,37 +72,6 @@ let s = data || {
   time: Date.now(),
 };
 
-const towerLimit = 30,
-  towerTime = 30,
-  mapWaves = 4,
-  comboBonus = 0.5;
-const towerHp = (n) => Math.round(18000 * 1.044 ** (n - 5));
-const checkpoint = () => Math.floor(s.best / 10) * 10 + 1;
-const floorKind = (n) => (n % 5 === 0 ? "首领" : n % 5 === 4 ? "精英" : "小怪");
-const spent = (n) => 10 * n * (n + 1);
-const firstReward = (n) => parts.length * 20 * n;
-function raidDefaults(v) {
-  // Runs are session-only. A reload resumes the player's normal map.
-  v.raid = -1;
-  v.wave ??= 1;
-  v.best ??= 0;
-  v.dust ??= 0;
-  if (v.slotRanks) return;
-  v.slotRanks = parts.map(() => 0);
-  for (const o of [
-    ...v.bag,
-    ...v.characters.flatMap((r) => Object.values(r.wear)),
-  ]) {
-    if (!o.rank) continue;
-    const p = def(o).p;
-    v.dust += spent(Math.min(o.rank, v.slotRanks[p]));
-    v.slotRanks[p] = Math.max(o.rank, v.slotRanks[p]);
-    delete o.rank;
-    o.lock = true;
-  }
-  // Legacy first clears already paid 26 per floor number.
-  for (let n = 1; n <= v.best; n++) v.dust += firstReward(n) - 26 * n;
-}
 s.keepCount ??= 3;
 // Merge retired 40% rolls into 70% rolls within the same equipment category.
 if (s.scroll.length === 12) {
@@ -177,6 +146,7 @@ for (let z = 0; z < 6; z++) {
     if (z % 2) for (const p of [1, 4]) armor(z, p, job, true);
   }
 }
+addWorldCatalog();
 function migrateGear() {
   if (s.gearVersion === 2) return;
   function convert(id) {
@@ -239,9 +209,9 @@ function gearType(d) {
 }
 const def = (o) => catalog[o.id];
 raidDefaults(s);
-function valueOfGear(o, rank = s.slotRanks[def(o).p]) {
+function valueOfGear(o) {
   const d = def(o),
-    base = o.base + o.bonus + rank * (d.p === 0 ? 3 : 1);
+    base = o.base + o.bonus;
   if (d.p === 0 && d.job === 0 && d.kind === "单手")
     return ["攻击", Math.ceil(base * 0.72)];
   if (d.kind === "治疗") return ["每击回血", base];
@@ -253,25 +223,12 @@ const nameOf = (o) =>
   colors[o.q] +
   '">' +
   "Lv." +
-  levels[def(o).z] +
+  gearLevel(def(o)) +
   " " +
   def(o).name +
   (o.plus ? " +" + o.plus : "") +
   "</span>";
-function make(d, q) {
-  let a = pick(20),
-    v = 1 + q + pick(3);
-  return {
-    id: d.id,
-    q,
-    a,
-    v,
-    base: (d.p === 0 ? 8 : 2) * (d.z + 1) + q + pick(2) + (d.set ? 4 : 0),
-    used: 0,
-    plus: 0,
-    bonus: 0,
-  };
-}
+const make = randomGear;
 function statsFor(wear, role = player) {
   const { job, branch } = role;
   let a = Array(20).fill(0),
@@ -285,6 +242,7 @@ function statsFor(wear, role = player) {
     else if (type === "生命") hp += v;
     else a[16] += v;
     a[o.a] += o.v;
+    if (o.a2 !== undefined) a[o.a2] += o.v2;
     if (d.set) {
       sets[d.z] = (sets[d.z] || 0) + 1;
       if (d.p === 8) a[5] += 10;
@@ -400,6 +358,8 @@ function readSave(text) {
       int(o.q, 0, 4) &&
       int(o.a, 0, aff.length - 1) &&
       int(o.v, 1, 1000) &&
+      validRolls(o, def(o), int) &&
+      worldOpen(gearWorld(def(o)), v) &&
       (o.rank === undefined ||
         (v.slotRanks === undefined && int(o.rank, 1, v.best ?? 0))) &&
       (o.repeatDrop === undefined || typeof o.repeatDrop === "boolean") &&
@@ -418,7 +378,7 @@ function readSave(text) {
           gear(o) &&
           String(def(o).p) === p &&
           (def(o).job < 0 || def(o).job === j) &&
-          levels[def(o).z] <= v.level,
+          (gearWorld(def(o)) ? v.level === 60 : levels[def(o).z] <= v.level),
       ) &&
       (!w[9] || j === 1 || (j === 0 && w[0] && def(w[0]).kind === "单手"))
     );
@@ -435,6 +395,10 @@ function readSave(text) {
             int(r.id, 1, v.nextId - 1) &&
             int(r.job, 0, 2) &&
             int(r.branch, -1, v.level >= 30 ? 1 : -1) &&
+            (r.relic === undefined ||
+              (int(r.relic, 0, 11) &&
+                matchesBranch(r, r.relic) &&
+                relicProgress(r.relic, v).open)) &&
             outfit(r.wear, r.job) &&
             (format === "windbell-v3"
               ? validPlans(r.trees, v.level)
@@ -465,7 +429,8 @@ function readSave(text) {
     v.gearVersion !== 2 ||
     !int(v.time, 1, 8640000000000000) ||
     !int(v.level, 1, 60) ||
-    !int(v.best ?? 0, 0, v.level === 60 ? towerLimit : 0) ||
+    !validWorldSave(v, int, list) ||
+    !int(v.best ?? 0, 0, v.level === 60 ? 30 : 0) ||
     !int(v.dust ?? 0) ||
     !int(v.wave ?? 1, 1, mapWaves + 1) ||
     (v.slotRanks !== undefined &&
@@ -596,16 +561,22 @@ function trimCopies(item) {
   const bases = ranked.filter(({ o }) => !o.used);
   const keep = new Set(bases.slice(0, s.keepCount).map(({ o }) => o));
   const fresh = aff.map(() => 0);
-  for (const { o } of bases.sort((a, b) => b.o.v - a.o.v)) {
-    if (++fresh[o.a] <= minimum) keep.add(o);
-  }
+  const rolls = bases.flatMap(({ o }) =>
+    rolledStats(o).map(([a, v]) => ({ o, a, v })),
+  );
+  for (const { o, a } of rolls.sort((x, y) => y.v - x.v))
+    if (++fresh[a] <= minimum) keep.add(o);
   // Only retained alternatives count against a finished piece with misses.
   const usable = aff.map(() => 0);
   const excess = new Set();
   for (const { o } of ranked) {
-    if (keep.has(o) || (spentWithFailures(o) && usable[o.a] < minimum))
-      usable[o.a]++;
-    else excess.add(o);
+    const stats = rolledStats(o);
+    if (
+      keep.has(o) ||
+      (spentWithFailures(o) && stats.some(([a]) => usable[a] < minimum))
+    ) {
+      for (const [a] of stats) usable[a]++;
+    } else excess.add(o);
   }
   if (excess.size) {
     for (const o of excess) sell(o);
@@ -624,22 +595,30 @@ function collect(o) {
 }
 function sell(o) {
   s.gold += (def(o).z + 1) * (o.q + 1) * 8;
-  s.ore++;
+  grantOre(gearWorld(def(o)), 1);
   sold++;
 }
 function drop(rare = false, repeatDrop = false) {
   let pool = catalog.filter(
     (d) =>
-      d.z === s.zone &&
+      d.z === (s.world ? s.world + 5 : s.zone) &&
       (rare ? d.set : !d.set) &&
       (d.job < 0 || d.job === player.job),
   );
 
+  if (s.world && !rare && focusParts[s.zone].length && pick(100) < 65) {
+    const focus = pool.filter(targetDrop);
+    if (focus.length) pool = focus;
+  }
   let n = pick(100);
   const loot = make(
     pool[pick(pool.length)],
     rare ? 3 + pick(2) : n < 15 ? 0 : n < 70 ? 1 : n < 92 ? 2 : n < 99 ? 3 : 4,
   );
+  if (s.raid < 0) {
+    efficiency.gear++;
+    if (targetDrop(def(loot))) efficiency.target++;
+  }
   if (repeatDrop) loot.repeatDrop = true;
   collect(loot);
 }
@@ -662,6 +641,8 @@ function reward(victim) {
     cash = Math.ceil(((7 + pick(6) + z * 5) * m * (100 + a[3] + a[13])) / 100);
   s.gold += cash;
   s.kills++;
+  efficiency.kills++;
+  if (victim.elite && s.world) advanceHunt(false);
   if (s.level < 60) s.exp += xp;
   else xp = 0;
   if (!offline)
@@ -676,7 +657,10 @@ function reward(victim) {
   while (s.exp >= need() && s.level < 60) {
     s.exp -= need();
     s.level++;
-    if (s.level === 60) s.exp = 0;
+    if (s.level === 60) {
+      s.exp = 0;
+      if (!offline) toast("困难世界已开放 · 点击地图切换");
+    }
     stat = recalc();
     s.hp = stat.hp;
     if (!offline)
@@ -685,27 +669,35 @@ function reward(victim) {
       );
   }
   if (boss) {
-    const repeat = s.won.includes(z);
-    if (!repeat) s.won.push(z);
+    const repeat = s.world ? advanceHunt(true) : s.won.includes(z);
+    if (!s.world && !repeat) s.won.push(z);
     raidKills++;
+    efficiency.bosses++;
+    efficiency.bossTime += round;
     drop(true, repeat);
-    s.ore += 5;
+    if (s.world && z === 5) drop(true, true);
+    grantOre(s.world, 5);
   } else if (s.kills === 1 || pick(100) < 15 + a[5]) drop();
-  if (boss || pick(100) < 9) {
+  if (boss || pick(100) < (s.world && z === 0 ? 24 : 9)) {
     let i = pick(s.scroll.length);
-    s.scroll[i]++;
+    recordScroll(i);
     log("获得　" + scrollName(i) + " ×1");
   }
 }
-function travel(i) {
+function travel(i, w = s.world) {
+  if (!worldOpen(w)) return;
   if (i < 0 || i >= 6) return panel(3);
   if (s.level < levels[i]) return toast("需要 Lv." + levels[i]);
-  if (s.zone === i && s.raid > 0) {
+  if (s.zone === i && w === s.world && s.raid > 0) {
     leaveTower("已退出爬塔");
     closePanel();
     return;
   }
   s.raid = -1;
+  s.world = w;
+  bookFocus = -1;
+  bookZone = w ? 5 + w : i;
+  resetEfficiency();
   s.zone = i;
   s.wave = 1;
   damageStacks.length = 0;
@@ -717,31 +709,50 @@ function travel(i) {
 }
 let raidKills = 0;
 function startTower() {
-  if (s.level < 60 || s.raid > 0 || s.best >= towerLimit) return;
+  if (!s.world || s.level < 60 || s.raid > 0 || checkpoint() > towerLimit)
+    return;
   s.raid = checkpoint();
   enterFloor();
   closePanel();
 }
 function enterFloor() {
   damageStacks.length = 0;
-  spawn(s.raid % 5 === 0);
+  spawn(s.raid === towerLimit);
   log("风铃塔 " + s.raid + " 层 · " + floorKind(s.raid));
 }
 function finishFloor() {
   const n = s.raid;
-  if (n > s.best) {
-    s.best = n;
-    s.dust += firstReward(n);
-    toast(
-      "首通 " +
-        n +
-        " 层 · 星砂 +" +
-        fmt(firstReward(n)) +
-        (n % 10 === 0 ? " · 进度已保存" : ""),
+  if (!s.world || n !== checkpoint()) return;
+  const before = relics.map((_, id) => relicProgress(id).open);
+  s.towers[s.world] = n;
+  if (n === towerLimit) {
+    drop(true);
+    return leaveTower(
+      s.world === 1
+        ? "击败守门人 · 噩梦已解锁，获得首领装备"
+        : "噩梦通关 · 获得首领装备",
     );
   }
-  if (n === towerLimit)
-    return leaveTower("风铃塔全部通关！星砂 +" + fmt(firstReward(n)));
+  const i = pick(9);
+  s.scroll[i] += 3;
+  grantOre(s.world, 10);
+  let reward = "首通 " + n + " 层 · " + scrollName(i) + " ×3 · 碎片 +10";
+  if (n >= 6) {
+    const choices = catalog.filter(
+      (d) =>
+        gearWorld(d) === s.world &&
+        !d.set &&
+        d.job === player.job &&
+        d.p === [0, 4, 2, 5][n - 6],
+    );
+    const loot = make(choices[pick(choices.length)], 4);
+    loot.lock = true;
+    collect(loot);
+    reward += " · 极品" + parts[def(loot).p];
+  }
+  const unlocked = newRelics(before);
+  if (unlocked.length) reward += " · 遗物 " + unlocked.join("、");
+  toast(reward);
   s.raid++;
   enterFloor();
   save();
@@ -754,99 +765,6 @@ function leaveTower(reason) {
   toast(reason);
   hud();
   save();
-}
-function raidPanel() {
-  const info = card(
-    "普通地图 · " +
-      (s.wave > mapWaves
-        ? "首领战"
-        : "第 " + s.wave + " / " + mapWaves + " 波") +
-      "<br><small>每清完 " +
-      mapWaves +
-      " 波自动挑战首领，离线也生效。首胜掉落保留，重复掉落按同名及词条择优。</small>",
-  );
-  if (s.level < 60) return info + card("风铃塔 · Lv.60 开放限时挑战与槽位升阶");
-  const n = checkpoint(),
-    done = s.best === towerLimit;
-  return (
-    card(
-      row(
-        "<b>风铃塔 · 已通关 " + s.best + " / " + towerLimit + " 层</b>",
-        "星砂 " + fmt(s.dust),
-      ) +
-        (done
-          ? "已全部通关"
-          : row(
-              s.raid > 0
-                ? "第 " + s.raid + " 层 · " + floorKind(s.raid)
-                : "从第 " + n + " 层出发",
-              s.raid > 0
-                ? btn("退出爬塔", "leaveTower('已退出爬塔');closePanel()", true)
-                : btn("开始爬塔", "startTower()"),
-            ) +
-            "<small>下一奖励 · 首通 " +
-            (s.best + 1) +
-            " 层获得 " +
-            fmt(firstReward(s.best + 1)) +
-            " 星砂，槽位上限升至 " +
-            (s.best + 1) +
-            " 阶。</small><br>") +
-        "<small>每层 " +
-        towerTime +
-        " 秒，清场自动前进。每 5 层遇首领，每 10 层保存起点。仅在线挑战，失败或退出后需手动开始，已通关层不重复发奖。</small>",
-    ) + info
-  );
-}
-function allSlotCost() {
-  return s.slotRanks.reduce((cost, n) => cost + spent(s.best) - spent(n), 0);
-}
-function ascendAll() {
-  const cost = allSlotCost();
-  if (!cost || cost > s.dust) return;
-  s.dust -= cost;
-  s.slotRanks.fill(s.best);
-  panel(10);
-  toast("全部槽位已升至 " + s.best + " 阶");
-}
-function ascend(p) {
-  const rank = s.slotRanks[p] + 1;
-  if (!Number.isInteger(rank) || rank > s.best || s.dust < rank * 20) return;
-  s.dust -= rank * 20;
-  s.slotRanks[p] = rank;
-  panel(page);
-  toast(parts[p] + "槽位已升至 " + rank + " 阶");
-}
-function ascentPanel(p) {
-  if (s.level < 60) return "";
-  const rank = s.slotRanks[p] + 1,
-    o = loadout()[p];
-  const preview = o
-    ? valueOfGear(o)[0] +
-      " " +
-      valueOfGear(o)[1] +
-      " → " +
-      valueOfGear(o, rank)[1]
-    : "空槽位";
-  return card(
-    row(
-      "<b>" + parts[p] + "槽位 · " + (rank - 1) + " / " + s.best + " 阶</b>",
-      "星砂 " + fmt(s.dust),
-    ) +
-      (rank > s.best
-        ? rank > towerLimit
-          ? "已达最高阶"
-          : "通关风铃塔第 " + rank + " 层解锁下一阶"
-        : row(
-            preview,
-            btn(
-              "升阶 · " + rank * 20 + " 星砂",
-              "ascend(" + p + ")",
-              false,
-              s.dust < rank * 20,
-            ),
-          )) +
-      "<br><small>全角色共享，换装保留。仅穿戴时生效，不消耗卷轴次数。</small>",
-  );
 }
 const icons = Object.fromEntries(
   [
@@ -879,6 +797,7 @@ const titles = [
   "换装",
   "装备",
   "新增角色",
+  "职业遗物",
 ];
 $("nav").innerHTML = [
   ["role", 0],
@@ -909,6 +828,7 @@ function useSkill(i, now) {
     const cost = Math.max(0, 15 - stat.a[18]);
     if (s.hp === stat.hp || s.gold < cost) return false;
     s.gold -= cost;
+    if (s.raid < 0) efficiency.potions++;
     s.hp = Math.min(stat.hp, s.hp + Math.ceil(stat.hp * 0.5));
   } else return requestAttack(i, now);
   cd[i] = now + durations[i];
@@ -998,7 +918,7 @@ function hud() {
         "-1</b> " +
         zones[s.zone] +
         (s.level === 60
-          ? " · 风铃塔 ›"
+          ? " · " + worlds[s.world] + " ›"
           : s.level >= levels[s.zone] + 16
             ? " · 换图"
             : " ›");
@@ -1092,13 +1012,8 @@ const desc = (o) =>
   parts[def(o).p] +
   " · " +
   valueOfGear(o).join(" +") +
-  (s.slotRanks[def(o).p] ? "（含槽位加成）" : "") +
   "<br>" +
-  aff[o.a] +
-  " +" +
-  o.v +
-  ([0, 10, 11, 12, 15, 16, 19].includes(o.a) ? "" : "%") +
-  (o.a === 9 ? " · 触发时追加50%伤害" : "") +
+  rolledStats(o).map(affixText).join(" · ") +
   (o.lock ? "　已锁定" : "") +
   "</small>";
 let displayedBag = [],
@@ -1132,6 +1047,7 @@ function closePanel() {
   pickerScroll = null;
   viewed = player;
   bookJob = player.job;
+  bookFocus = -1;
   selected = null;
   displayedBag = [];
   page = -1;
@@ -1164,6 +1080,7 @@ function addCharacter(job) {
 function switchCharacter(id) {
   player = viewed = s.characters.find((r) => r.id === id);
   s.activeId = id;
+  resetEfficiency();
   bookJob = player.job;
   refreshSkills();
   aim();
@@ -1259,7 +1176,7 @@ function canWear(o) {
   const d = def(o);
   return (
     (d.job < 0 || d.job === viewed.job) &&
-    levels[d.z] <= s.level &&
+    (gearWorld(d) ? worldOpen(gearWorld(d)) : levels[d.z] <= s.level) &&
     (d.p !== 9 || !offhandReason())
   );
 }
@@ -1353,7 +1270,6 @@ function picker(p) {
       )
     : card("当前未装备");
   html +=
-    ascentPanel(p) +
     btn(
       "可强化 · 按潜力",
       "compareBy='baseDelta';panel(9)",
@@ -1373,7 +1289,7 @@ function picker(p) {
           compareBy === "baseDelta"
             ? "暂无可强化的" + parts[p] + "，可切换到全部查看成品。"
             : "背包暂无可用的" + parts[p],
-          btn("查看来源", "bookZone=s.zone;panel(4)", true),
+          btn("查看来源", "bookZone=s.world?5+s.world:s.zone;panel(4)", true),
         ),
       )
     );
@@ -1471,11 +1387,17 @@ function forge(i) {
 }
 function craft(id) {
   let d = catalog[id],
-    cost = 10 + d.z * 5;
-  if (d.set || levels[d.z] > s.level || (d.job >= 0 && d.job !== bookJob))
+    cost = craftCost(d),
+    w = gearWorld(d);
+  if (
+    d.set ||
+    !worldOpen(w) ||
+    (!w && levels[d.z] > s.level) ||
+    (d.job >= 0 && d.job !== bookJob)
+  )
     return;
-  if (s.ore < cost) return toast("材料不足");
-  s.ore -= cost;
+  if (stock(w) < cost) return toast("材料不足");
+  grantOre(w, -cost);
   craftScroll = $("sheet").scrollTop;
   selected = make(d, 2 + pick(3));
   s.bag.push(selected);
@@ -1564,8 +1486,10 @@ function bagPanel() {
         displayedBag.length +
         " / " +
         s.bag.length +
-        " 件　碎片 " +
-        s.ore,
+        " 件　" +
+        material(s.world) +
+        " " +
+        stock(s.world),
       btn("重置筛选", "resetFilters();showBagPage(0)", true),
     ) +
     '<div class="bag-filters">' +
@@ -1574,7 +1498,7 @@ function bagPanel() {
     filterMenu(
       "z",
       "等级",
-      levels.map((l) => "Lv." + l),
+      [...levels, 60, 70].map((l) => "Lv." + l),
     ) +
     filterMenu("q", "品质", quality) +
     "</div>" +
@@ -1615,7 +1539,7 @@ function bagPanel() {
     nav
   );
 }
-let bookZone = 0,
+let bookZone = s.world ? 5 + s.world : 0,
   report = "";
 function sheetBack(i) {
   const back = (label, action) =>
@@ -1626,6 +1550,7 @@ function sheetBack(i) {
     "</button>";
   if (i === 11 || (rosterScroll !== null && (i === 10 || i === 2)))
     return back("角色列表", "leaveSheet(true)");
+  if (i === 12) return back("装备", "panel(10)");
   if (i === 9) return back("装备", "panel(10)");
   if (i === 7)
     return forgeFromPicker
@@ -1692,6 +1617,7 @@ function panel(i) {
             "</small></button>",
         )
         .join("");
+  if (i === 12) t = relicPanel();
   if (i === 10) {
     const shown = statsFor(w, viewed);
     t = card(
@@ -1710,25 +1636,22 @@ function panel(i) {
         ][viewed.job] +
         "</small>",
     );
-    const cost = allSlotCost();
-    if (cost)
+    if (s.level === 60)
       t += card(
         row(
-          "星砂 " + fmt(s.dust),
-          btn(
-            "全部升至 " + s.best + " 阶 · " + fmt(cost) + " 星砂",
-            "ascendAll()",
-            false,
-            cost > s.dust,
-          ),
-        ) + "<small>全角色共享，换装保留。也可点槽位单独升阶。</small>",
+          "<b>遗物 · " +
+            (activeRelic(viewed) < 0 ? "未佩戴" : relics[viewed.relic][0]) +
+            "</b><br><small>已收集 " +
+            relics.filter((_, id) => relicProgress(id).open).length +
+            " / 12</small>",
+          btn("职业遗物", "panel(12)", true),
+        ),
       );
     t +=
       '<div class="gear-grid">' +
       slotOrder
         .map((k) => {
-          const part =
-            parts[k] + (s.slotRanks[k] ? " " + s.slotRanks[k] + "阶" : "");
+          const part = parts[k];
           if (k === 9 && offhandReason())
             return (
               '<button disabled class="card"><b>副手</b><br><small>' +
@@ -1770,75 +1693,85 @@ function panel(i) {
   if (i === 9) t = picker(activePart);
   if (i === 1) t = bagPanel();
   if (i === 2) t = skillPanel();
-  if (i === 3)
-    t =
-      raidPanel() +
-      "<small>高于地图等级 10 级起经验逐步减少，高出 16 级后停止获得经验。首领战败后从当前地图第一波重新开始。</small>" +
-      zones
-        .map((z, k) =>
-          card(
-            row(
-              "<b>Lv." +
-                levels[k] +
-                " " +
-                z +
-                "</b><br><small>" +
-                (s.won.includes(k) ? "首领已击败" : "首领未击败") +
-                "</small>",
-              btn("掉落", "bookZone=" + k + ";panel(4)", true) +
-                btn(
-                  s.zone === k ? (s.raid > 0 ? "回地图" : "当前") : "前往",
-                  "travel(" + k + ")",
-                  false,
-                  s.level < levels[k] || (s.zone === k && s.raid < 0),
-                ),
-            ),
-          ),
-        )
-        .join("");
+  if (i === 3) t = mapPanel();
   if (i === 4) {
+    const bw = Math.max(0, bookZone - 5);
     const visible = catalog.filter(
       (x) => x.z === bookZone && (x.job < 0 || x.job === bookJob),
     );
+    if (bw && bookFocus >= 0)
+      visible.sort((a, b) => Number(isFocused(b)) - Number(isFocused(a)));
     t =
+      (s.level === 60 ? worldTabs(bw, "bookWorld") : "") +
       '<div class="profession">' +
       jobs
         .map((job, k) => btn(job, "bookTab(" + k + ")", k !== bookJob))
         .join("") +
       "</div>" +
       row(
-        btn("‹", "bookZone=(bookZone+5)%6;panel(4)", true),
-        zones[bookZone] +
+        bw
+          ? "<b>" + worlds[bw] + "</b>"
+          : btn("‹", "bookZone=(bookZone+5)%6;panel(4)", true),
+        (bw ? "Lv." + 10 * bookZone : zones[bookZone]) +
           "　收集 " +
           visible.filter((x) => s.seen.includes(x.id)).length +
           "/" +
           visible.length +
-          btn("›", "bookZone=(bookZone+1)%6;panel(4)", true),
+          (bw ? "" : btn("›", "bookZone=(bookZone+1)%6;panel(4)", true)),
       ) +
-      "碎片 " +
-      s.ore +
+      (bw && bookFocus >= 0
+        ? card(
+            row(
+              "<b>" + zones[bookFocus] + " · " + focuses[bookFocus] + "</b>",
+              btn(
+                "前往挂机",
+                "travel(" + bookFocus + "," + bw + ")",
+                true,
+                bookFocus === s.zone && bw === s.world,
+              ),
+            ) + "<small>其他部位也有机会掉落，首领套装仅首领掉落。</small>",
+          )
+        : "") +
+      material(bw) +
+      " " +
+      stock(bw) +
+      (bw
+        ? " · " +
+          bw +
+          " 词条，每条 " +
+          rollMin(visible[0], 0) +
+          "～" +
+          rollMax(visible[0], 4)
+        : "") +
       "　<small>同区首领装备 2 件攻击 +10，3 件暴击 +10%。首领戒指寻宝 +10%。</small>" +
       visible
         .map((x) =>
           card(
             row(
-              (s.seen.includes(x.id) ? "✓ " : "◇ ") +
+              (bw && bookFocus >= 0 && isFocused(x) ? "<b>高概率 </b>" : "") +
+                (s.seen.includes(x.id) ? "✓ " : "◇ ") +
                 "Lv." +
-                levels[x.z] +
+                gearLevel(x) +
                 " " +
                 x.name +
                 "<br><small>" +
                 gearType(x) +
                 " · " +
                 (x.set ? "首领专属" : "芽团掉落") +
+                (bw ? " · 推荐 " + gearSource(x) : "") +
                 "</small>",
               x.set
-                ? btn("前往", "travel(" + bookZone + ")", true)
+                ? btn(
+                    "前往",
+                    "travel(" + (bw ? 5 : bookZone) + "," + bw + ")",
+                    true,
+                  )
                 : btn(
-                    "制作 " + (10 + 5 * x.z),
+                    "制作 " + craftCost(x),
                     "craft(" + x.id + ")",
                     true,
-                    s.level < levels[x.z] || (bookJob !== x.job && x.job >= 0),
+                    (!bw && s.level < levels[x.z]) ||
+                      (bookJob !== x.job && x.job >= 0),
                   ),
             ),
           ),
@@ -1900,8 +1833,13 @@ function panel(i) {
         "<br>" +
         desc(o) +
         "<br>来源　" +
-        zones[d.z] +
+        gearSource(d) +
         (d.set ? " · 首领" : "") +
+        "<br><small>该品质词条范围 " +
+        rollMin(d, o.q) +
+        "～" +
+        rollMax(d, o.q) +
+        "</small>" +
         "<br>强化 " +
         o.plus +
         " 次成功　剩余 " +
@@ -1983,7 +1921,7 @@ function panel(i) {
     titles[i] +
     (i === 4
       ? " · " + jobs[bookJob]
-      : [2, 6, 7, 9, 10].includes(i)
+      : [2, 6, 7, 9, 10, 12].includes(i)
         ? " · #" + viewed.id + (player !== viewed ? " 备用" : "")
         : "") +
     '<button onclick="leaveSheet()">✕</button></h3>' +
@@ -2206,10 +2144,12 @@ function draw(t) {
 function resume(seconds) {
   if (seconds < 30) return;
   if ($("decision").open) $("decision").close("cancel");
+  const before = relics.map((_, id) => relicProgress(id).open);
   let n = s.kills,
     g = s.gold,
     l = s.level;
   raidKills = 0;
+  resetEfficiency();
   s.raid = -1;
   damageStacks.length = 0;
   offline = true;
@@ -2240,7 +2180,14 @@ function resume(seconds) {
     drops +
     " 件 · 自动处理 " +
     sold +
-    " 件";
+    " 件<br><small>" +
+    efficiencyText() +
+    "</small>";
+  if (l < 60 && s.level === 60)
+    report += "<br><b>困难世界已开放 · 点击地图切换</b>";
+  const unlocked = newRelics(before);
+  if (unlocked.length)
+    report += "<br><b>获得遗物 · " + unlocked.join("、") + "</b>";
   panel(8);
 }
 scenery();

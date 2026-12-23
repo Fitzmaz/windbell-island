@@ -1223,157 +1223,238 @@ async function run() {
     p.setDefaultTimeout(5000);
     await p.goto(pathToFileURL(__dirname + "/windbell-max.html").href);
     await p.locator("#place").click();
-    assert.deepEqual(
-      await p.evaluate(() => {
-        const { raid, best, dust, slotRanks, wave, ...state } = s;
-        const legacy = readSave(
-          JSON.stringify({ format: "windbell-v4", state }),
-        );
-        return [legacy.raid, legacy.best, legacy.dust];
-      }),
-      [-1, 0, 0],
+    await click("困难");
+    assert.equal(
+      await p.getByText("噩梦 🔒", { exact: true }).isDisabled(),
+      true,
     );
-    await click("开始爬塔");
-    assert.deepEqual(await p.evaluate(() => [boss, s.raid, randomTerrain]), [
-      false,
+    await p.getByText("掉落", { exact: true }).nth(1).click();
+    assert.match(await p.locator("#sheet").innerText(), /高概率 [◇✓] Lv[.]60 星辉重剑/);
+    await click("前往挂机");
+    assert.deepEqual(await p.evaluate(() => [s.zone, s.world]), [1, 1]);
+    await p.locator("#place").click();
+    await p.getByText("前往", { exact: true }).last().click();
+    await p.locator("#place").click();
+    await click("挑战第 1 层");
+    assert.deepEqual(await p.evaluate(() => [s.world, s.raid, randomTerrain]), [
+      1,
       1,
       true,
     ]);
-    const result = await p.evaluate(() => {
-      const check = (test, message) => {
-        if (!test) throw new Error(message);
+    await p.evaluate(() => {
+      const check = (ok, label) => {
+        if (!ok) throw new Error(label);
       };
+      const reload = (v) =>
+        readSave(JSON.stringify({ format: "windbell-v4", state: v }));
+      const old = structuredClone(s);
+      for (const k of ["world", "towers", "bosses", "elites", "shards"])
+        delete old[k];
+      old.best = 30;
+      old.dust = 210;
+      old.slotRanks = parts.map(() => 29);
+      const restored = reload(old);
+      check(
+        restored.world === 0 &&
+          restored.legacyTower.best === 30 &&
+          restored.legacyTower.dust === 210 &&
+          !restored.slotRanks &&
+          restored.towers[1] === 0,
+        "旧塔归档",
+      );
       const clear = () => {
         for (const m of enemies) m.hp = 0;
         settle();
       };
-      const bag = s.bag.length;
-      const layouts = new Set();
-      for (let n = 1; n <= 12; n++) {
-        check(s.raid === n && boss === (n % 5 === 0), "逐层前进 " + n);
-        if (!boss) {
-          layouts.add(JSON.stringify(ledges));
-          check(
-            enemies.every(
-              (m) =>
-                m.elite === (n % 5 === 4) &&
-                m.x >= bounds[m.lane][0] &&
-                m.x <= bounds[m.lane][1] &&
-                ledges[m.lane][2] === ground - heightOf[m.lane],
-            ),
-            "平台与怪物位置",
-          );
-        }
-        clear();
-      }
-      check(
-        s.best === 12 &&
-          s.dust === 15600 &&
-          s.bag.length === bag &&
-          layouts.size > 1,
-        "首通奖励和地形",
-      );
+      clear();
       round = towerTime;
       tick();
-      check(s.raid === -1 && !randomTerrain, "超时退塔");
+      check(
+        s.raid < 0 && checkpoint() === 2 && !randomTerrain,
+        "超时与逐层进度",
+      );
       startTower();
-      check(s.raid === 11, "十层起点");
-      clear();
-      clear();
-      check(s.dust === 15600, "重复无奖励");
-      for (let n = 13; n <= 21; n++) clear();
-      s.hp = 0;
-      s.auto = false;
-      tick();
-      check(s.raid === -1 && checkpoint() === 21, "战败退塔");
-      startTower();
-      check(s.raid === 21, "二十层起点");
-      s.auto = true;
       cd.fill(0);
       resume(600);
       check(
-        s.best === 21 && s.raid === -1 && raidKills > 0 && s.dust === 46200,
-        "离线只打普通地图",
+        s.raid === -1 &&
+          s.towers[1] === 1 &&
+          efficiency.seconds === 600 &&
+          efficiency.gear &&
+          efficiency.target &&
+          s.bosses[5] > 0 &&
+          s.shards[0] > 0,
+        "离线结算与效率",
       );
       closePanel();
       startTower();
-      const legacy = structuredClone(s);
-      delete legacy.slotRanks;
-      legacy.best = 2;
-      legacy.dust = 0;
-      legacy.characters[0].wear[0].rank = 2;
-      legacy.characters[1].wear[0].rank = 1;
-      const copy = readSave(
-        JSON.stringify({ format: "windbell-v4", state: legacy }),
+      for (let n = 2; n <= 10; n++) {
+        check(s.raid === n && boss === (n === 10), "关卡 " + n);
+        if (n === 5)
+          check(
+            enemies.every((m) => m.elite),
+            "精英层",
+          );
+        if (n === 9) check(!worldOpen(2), "通关前锁定噩梦");
+        clear();
+      }
+      check(s.raid < 0 && s.towers[1] === 10 && worldOpen(2), "噩梦解锁");
+      const oldOre = s.ore;
+      travel(1, 2);
+      cd.fill(0);
+      resume(900);
+      closePanel();
+      check(
+        s.ore === oldOre && s.shards[1] > 0 && efficiency.target > 0,
+        "分世界材料及定向掉落",
+      );
+      const loot = s.bag.filter((o) => gearWorld(def(o)) === 2);
+      check(
+        loot.length &&
+          loot.every(
+            (o) =>
+              o.a !== o.a2 &&
+              o.v2 &&
+              allowedAffix(def(o), o.a) &&
+              allowedAffix(def(o), o.a2),
+          ),
+        "双词条",
+      );
+      const weapon = catalog.find(
+        (d) => d.z === 7 && d.job === 0 && d.kind === "双手",
+      );
+      const piece = { ...make(weapon, 4), a: 0, v: 7, a2: 10, v2: 7 };
+      const single = { ...piece, a2: undefined };
+      check(
+        gearLevel(weapon) === 70 &&
+          canWear(piece) &&
+          statsFor({ 0: piece }).atk - statsFor({ 0: single }).atk === 14,
+        "双词条实装",
+      );
+      const bad = structuredClone(s);
+      bad.bag.push({ ...piece, a2: 0 });
+      let rejected = false;
+      try {
+        reload(bad);
+      } catch {
+        rejected = true;
+      }
+      check(rejected, "导入拦截重复词条");
+      s.shards[1] = 100;
+      craft(weapon.id);
+      check(s.shards[1] === 55 && selected.a2 !== undefined, "噩梦制作");
+      closePanel();
+      s.bosses.fill(0);
+      s.elites.fill(0);
+      travel(1, 1);
+      cd.fill(0);
+      resume(28800);
+      closePanel();
+      check(
+        relicProgress(0).open &&
+          relicProgress(8).open &&
+          s.bosses[1] > 8 &&
+          report.includes("回风之羽"),
+        "真实离线战斗解锁遗物",
       );
       check(
-        copy.slotRanks[0] === 2 &&
-          copy.dust === 542 &&
-          !copy.characters[0].wear[0].rank &&
-          copy.characters[1].wear[0].lock,
-        "旧升阶迁移",
+        s.bag
+          .filter((o) => gearWorld(def(o)) === 1)
+          .every((o) => !o.v2 && allowedAffix(def(o), o.a)),
+        "困难词条",
       );
-      return s.raid;
-    });
-    assert.equal(result, 21);
-    await p.reload();
-    assert.deepEqual(
-      await p.evaluate(() => [s.raid, s.best, s.slotRanks[0]]),
-      [-1, 21, 0],
-    );
-    await click("装备");
-    await p.locator('[data-part="0"]').click();
-    await click("升阶 · 20 星砂");
-    const more = await p.evaluate(() => {
-      const rankCheck =
-        s.slotRanks[0] === 1 &&
-        s.dust === 46180 &&
-        s.characters.every(
-          (r) =>
-            valueOfGear(r.wear[0])[1] === valueOfGear(r.wear[0], 0)[1] + 3 &&
-            !r.wear[0].rank,
-        );
-      closePanel();
+      s.bosses.fill(8);
+      s.elites.fill(30);
+      travel(1, 2);
       startTower();
-      for (let i = 21; i <= 30; i++) {
-        for (const m of enemies) m.hp = 0;
-        settle();
-      }
-      startTower();
-      const done = s.best === 30 && s.raid === -1 && s.dust === 92980;
-      travel(0);
-      const waves = [];
-      for (let i = 0; i < 6; i++) {
-        waves.push(boss ? 0 : s.wave);
-        for (const m of enemies) m.hp = 0;
-        settle();
+      for (let n = 1; n <= 10; n++) clear();
+      check(s.towers[2] === 10 && s.raid < 0, "噩梦通关");
+      travel(0, 0);
+      for (const expected of [1, 2, 3, 4, 5, 1]) {
+        check(s.wave === expected && boss === (expected === 5), "自动波次");
+        clear();
       }
       const comboStats = statsFor({});
-      const oldScore = rating(comboStats);
+      const before = rating(comboStats);
       comboStats.a[9] = 10;
-      const delta = rating(comboStats) - oldScore;
       const expected =
         (comboStats.atk + comboStats.a[15]) *
         (1 + ((8 + comboStats.a[2]) / 100) * (0.6 + comboStats.a[14] / 100)) *
         0.5;
-      return [rankCheck, done, waves, Math.abs(expected - delta) < 1];
+      check(Math.abs(expected - rating(comboStats) + before) < 1, "连击评分");
+      save();
     });
-    assert.deepEqual(more, [true, true, [1, 2, 3, 4, 0, 1], true]);
     await click("装备");
-    await click("全部升至 30 阶 · 92,980 星砂");
+    await click("职业遗物");
+    await click("佩戴");
+    assert.equal(await p.evaluate(() => activeRelic()), 0);
+    await click("‹ 返回装备");
     await p.reload();
     assert.deepEqual(
       await p.evaluate(() => [
-        s.dust,
-        s.slotRanks.every((n) => n === 30),
-        s.best,
-        allSlotCost(),
+        s.towers,
+        activeRelic(),
+        s.characters[1].relic ?? -1,
       ]),
-      [0, true, 30, 0],
+      [[0, 10, 10], 0, -1],
     );
+    await p.evaluate(() => {
+      const check = (ok, label) => {
+        if (!ok) throw new Error(label);
+      };
+      const now = Date.now();
+      for (let id = 0; id < 12; id++) {
+        player = viewed = s.characters[Math.floor(id / 4)];
+        player.branch = Math.floor(id / 2) % 2;
+        player.build = recommended(60, player.branch);
+        delete player.relic;
+        stat = recalc();
+        equipRelic(id);
+        closePanel();
+        check(activeRelic() === id, "遗物佩戴 " + id);
+        cd.fill(0);
+        s.hp = stat.hp;
+        s.auto = false;
+        spawn(![4, 6].includes(id));
+        for (const m of enemies) m.hp = m.max = 1e7;
+        const target = mob;
+        if (id === 0) target.hp = 1;
+        if (id === 4 || id === 5) target.mark = 6;
+        if (id === 2 || id === 3) {
+          combat.shield = id === 2 ? 1 : 1000;
+          combat.until = 5;
+          round = 1;
+          tick(now);
+          check(target.hp < target.max, "护盾遗物 " + id);
+        } else if (id >= 10) {
+          round = 1;
+          tick(now);
+          check(target.hp < target.max, "飞狐 " + id);
+        } else {
+          const slot = [5, 9].includes(id) ? 0 : 1;
+          check(strike(actions[slot], now), "遗物施法 " + id);
+          if (id === 0) check(cd[1] === now, "刷新突进");
+          if (id === 1) check(!dash, "原地连斩");
+          if (id === 4)
+            check(
+              enemies.some((m) => m !== target && m.mark > 0),
+              "传播星印",
+            );
+          if (id === 5) check(target.hp < target.max, "引爆");
+          if (id === 6) check(twinCenters(80).length === 3, "三星");
+          if (id === 7) check(targets(actions[1]).length === 1, "孤星");
+          if (id === 8 || id === 9) {
+            const shot = combat.shots[0];
+            check(shot.hits.length === (id === 8 ? 4 : 5), "飞行段数 " + id);
+            advanceCombat(shot.duration, now + shot.duration);
+            check(!combat.shots.length, "弹道结束");
+          }
+        }
+      }
+    });
     assert.deepEqual(errors, []);
     console.log(
-      "通过：词条保底、失败品择优、背包分页、可强化候选、风铃塔随机平台、十层起点、自动波次首领、槽位升阶与迁移、连击评分、折返风矢双向穿透和击杀去重、双星结界和星核脉冲、连射伤害逐行上叠、群攻数字固定、攻击前后摇与手动排队、伙伴扑击、行走、跳跃、突进、角色增删、同职业切换、共享背包、装备、强化、技能、首领、离线收益、存档、等级上限、职业配装、武器互斥、整套评分、后台强化、卷轴迁移、背包保留数量、评分淘汰、筛选、职业图鉴、制作返回、双重评分、自动战斗、冷却动画、存档导入导出、错误文件保护、六分支技能、长按加点、洗点和前置校验",
+      "通过：词条保底、失败品择优、背包分页、可强化候选、世界切换、双词条、定向掉落、效率统计、十二遗物、进阶塔、自动波次首领、旧档迁移、连击评分、折返风矢双向穿透和击杀去重、双星结界和星核脉冲、连射伤害逐行上叠、群攻数字固定、攻击前后摇与手动排队、伙伴扑击、行走、跳跃、突进、角色增删、同职业切换、共享背包、装备、强化、技能、首领、离线收益、存档、等级上限、职业配装、武器互斥、整套评分、后台强化、卷轴迁移、背包保留数量、评分淘汰、筛选、职业图鉴、制作返回、双重评分、自动战斗、冷却动画、存档导入导出、错误文件保护、六分支技能、长按加点、洗点和前置校验",
     );
   } finally {
     await browser.close();
