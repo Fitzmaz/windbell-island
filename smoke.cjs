@@ -120,8 +120,17 @@ async function run() {
       await p.evaluate(() => s.scroll),
       [5, 5, 1, 3, 3, 0, 2, 1, 0],
     );
-    const click = async (text) =>
-      p.getByText(text, { exact: true }).first().click();
+    const click = async (text) => {
+      if (text.startsWith("‹ 返回")) {
+        const back = p.locator("#sheet button").filter({ hasText: /返回/ });
+        assert.equal(await back.count(), 1);
+        assert.equal(
+          await p.locator("#sheet h3 button:first-child").innerText(),
+          text,
+        );
+      }
+      await p.getByText(text, { exact: true }).first().click();
+    };
     await click("角色");
     const member = (n, label) =>
       p.locator(".member").nth(n).getByText(label, { exact: true }).click();
@@ -189,8 +198,9 @@ async function run() {
       ]),
       [0, 1, 0, 1],
     );
-    await click("返回详情");
-    await click("返回");
+    await click("‹ 返回详情");
+    await click("‹ 返回对比");
+    await click("‹ 返回装备");
     await click("‹ 返回角色列表");
     await member(1, "切换出战");
     await p.reload();
@@ -380,6 +390,7 @@ async function run() {
     assert.equal(await p.locator("#sheet .card").count(), 49);
     await click("查看");
     assert.equal(await p.evaluate(() => selected === displayedBag[60]), true);
+    await click("‹ 返回背包");
     await click("✕");
     await click("图鉴");
     await p.locator("#sheet").getByText("›", { exact: true }).click();
@@ -401,7 +412,7 @@ async function run() {
     assert.ok(offset > 0);
     await craftBtn.click();
     await click("锁定");
-    await click("返回制作");
+    await click("‹ 返回制作");
     assert.deepEqual(
       await p.evaluate(() => [page, bookZone, bookJob, $("sheet").scrollTop]),
       [4, 1, 0, offset],
@@ -441,20 +452,20 @@ async function run() {
     await p.getByText("详情", { exact: true }).nth(1).click();
     await click("锁定");
     await click("强化");
-    assert.equal(await p.getByText("返回对比", { exact: true }).count(), 0);
-    await click("返回详情");
+    assert.equal(await p.getByText("‹ 返回对比", { exact: true }).count(), 0);
+    await click("‹ 返回详情");
     assert.equal(await p.evaluate(() => page), 6);
-    await click("返回对比");
+    await click("‹ 返回对比");
     assert.equal(await p.evaluate(() => candidates(0)[0].item.lock), true);
     await p.evaluate(() => {
       s.scroll[0] = 1;
     });
     await click("强化");
-    const backToDetails = p.getByText("返回详情", { exact: true });
+    const backToDetails = p.getByText("‹ 返回详情", { exact: true });
     assert.equal(await backToDetails.count(), 0);
     await click("使用");
     assert.equal(await backToDetails.count(), 0);
-    await click("返回对比");
+    await click("‹ 返回对比");
     assert.equal(await p.evaluate(() => page), 9);
     await click("全部 · 按当前收益");
     assert.equal(await p.evaluate(() => candidates(0)[0].item.base), 9);
@@ -938,6 +949,8 @@ async function run() {
     assert.equal(await p.locator(".backList").count(), 0);
     await click("✕");
     await click("角色");
+    await click("＋ 新增角色");
+    await click("‹ 返回角色列表");
     await click("＋ 新增角色");
     await p.locator(".createRole").first().click();
     assert.equal(await p.locator(".member").count(), 4);

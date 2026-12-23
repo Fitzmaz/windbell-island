@@ -1115,7 +1115,6 @@ function bagAction(index, wearNow, forgeNow = false) {
     panel(page);
     return toast("这件装备已被自动处理，列表已更新");
   }
-  if (page === 9 && !wearNow) pickerScroll = $("sheet").scrollTop;
   selected = item;
   if (wearNow) equip();
   else panel(forgeNow && rollsLeft(item) ? 7 : 6);
@@ -1339,14 +1338,12 @@ function candidates(p, mode = compareBy) {
 function picker(p) {
   const equipped = loadout()[p],
     list = candidates(p);
-  let html = row(
-    btn("返回装备", "panel(10)", true),
+  let html =
     "<b>" +
-      parts[p] +
-      (compareBy === "baseDelta" ? " · 可强化 " : " · 可穿戴 ") +
-      list.length +
-      " 件</b>",
-  );
+    parts[p] +
+    (compareBy === "baseDelta" ? " · 可强化 " : " · 可穿戴 ") +
+    list.length +
+    " 件</b>";
   html += equipped
     ? card(
         row(
@@ -1620,7 +1617,30 @@ function bagPanel() {
 }
 let bookZone = 0,
   report = "";
+function sheetBack(i) {
+  const back = (label, action) =>
+    '<button class="backList" onclick="' +
+    action +
+    '">‹ 返回' +
+    label +
+    "</button>";
+  if (i === 11 || (rosterScroll !== null && (i === 10 || i === 2)))
+    return back("角色列表", "leaveSheet(true)");
+  if (i === 9) return back("装备", "panel(10)");
+  if (i === 7)
+    return forgeFromPicker
+      ? back("对比", "panel(9)")
+      : back("详情", "panel(6)");
+  if (i === 6) {
+    if (craftScroll !== null) return back("制作", "panel(4)");
+    if (pickerScroll !== null) return back("对比", "panel(9)");
+    return back("背包", "panel(1)");
+  }
+  return "";
+}
 function panel(i) {
+  if (page === 9 && (i === 6 || i === 7)) pickerScroll = $("sheet").scrollTop;
+  if (page === 0 && i === 11) rosterScroll = $("sheet").scrollTop;
   if (i === 7 && page !== 7) forgeFromPicker = page === 9;
   let same = i === page,
     scroll = same ? $("sheet").scrollTop : 0;
@@ -1671,8 +1691,7 @@ function panel(i) {
             branches[j].join(" / ") +
             "</small></button>",
         )
-        .join("") +
-      btn("返回角色", "panel(0)", true);
+        .join("");
   if (i === 10) {
     const shown = statsFor(w, viewed);
     t = card(
@@ -1922,13 +1941,7 @@ function panel(i) {
           "selected.lock=!selected.lock;panel(6)",
           true,
         ) +
-        (!e ? btn("分解", "scrap()", true, o.lock) : "") +
-        "<br>" +
-        (craftScroll !== null
-          ? btn("返回制作", "panel(4)", true)
-          : pickerScroll !== null
-            ? btn("返回对比", "panel(9)", true)
-            : btn("返回", "panel(" + (e ? 10 : 1) + ")", true));
+        (!e ? btn("分解", "scrap()", true, o.lock) : "");
     else
       t +=
         rates
@@ -1961,18 +1974,12 @@ function panel(i) {
               ? "次数已用完。离开后将按同名同词条择优。" +
                 btn("锁定", "selected.lock=true;panel(7)", true)
               : "次数已用完。退出详情后将按同名同词条择优，可先返回详情锁定或穿戴。"
-            : "强化次数已用完。") +
-        (forgeFromPicker
-          ? btn("返回对比", "panel(9)", true)
-          : btn("返回详情", "panel(6)", true));
+            : "强化次数已用完。");
   }
   if (i === 8) t = card(report) + btn("收下", "closePanel()");
-  const fromRoster = rosterScroll !== null && (i === 10 || i === 2);
   $("sheet").innerHTML =
     '<h3 class="row">' +
-    (fromRoster
-      ? '<button class="backList" onclick="leaveSheet(true)">‹ 返回角色列表</button>'
-      : "") +
+    sheetBack(i) +
     titles[i] +
     (i === 4
       ? " · " + jobs[bookJob]
