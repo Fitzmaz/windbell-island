@@ -440,6 +440,10 @@ async function run() {
       await p.screenshot({ path: "/tmp/compare-view.png" });
     await p.getByText("详情", { exact: true }).nth(1).click();
     await click("锁定");
+    await click("强化");
+    assert.equal(await p.getByText("返回对比", { exact: true }).count(), 0);
+    await click("返回详情");
+    assert.equal(await p.evaluate(() => page), 6);
     await click("返回对比");
     assert.equal(await p.evaluate(() => candidates(0)[0].item.lock), true);
     await p.evaluate(() => {

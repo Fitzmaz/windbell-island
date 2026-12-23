@@ -4795,8 +4795,9 @@ function panel(i) {
                 btn("锁定", "selected.lock=true;panel(7)", true)
               : "次数已用完。退出详情后将按同名同词条择优，可先返回详情锁定或穿戴。"
             : "强化次数已用完。") +
-        (forgeFromPicker ? "" : btn("返回详情", "panel(6)", true)) +
-        (pickerScroll !== null ? btn("返回对比", "panel(9)", true) : "");
+        (forgeFromPicker
+          ? btn("返回对比", "panel(9)", true)
+          : btn("返回详情", "panel(6)", true));
   }
   if (i === 8) t = card(report) + btn("收下", "closePanel()");
   const fromRoster = rosterScroll !== null && (i === 10 || i === 2);
