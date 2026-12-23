@@ -326,8 +326,8 @@ function scenery() {
   ground = H - 142;
   ledges = [
     [0, 240, ground],
-    [0, 96, ground - 49],
-    [141, 240, ground - 78],
+    [0, bounds[1][1] + 10, ground - heightOf[1]],
+    [bounds[2][0] - 10, 250 - bounds[2][0], ground - heightOf[2]],
   ];
   bg.width = world.width = 240;
   bg.height = world.height = H;
@@ -487,8 +487,8 @@ function scenery() {
     }
   }
   for (let [x, y] of [
-    [80, ground - 49],
-    [163, ground - 78],
+    [bounds[1][1] - 6, ledges[1][2]],
+    [bounds[2][0] + 12, ledges[2][2]],
   ]) {
     for (let j = y + 5; j < ground; j += 6) r(x - 1, j, 11, 2, "#945232");
     for (let i of [0, 7]) {
@@ -498,8 +498,8 @@ function scenery() {
   }
   for (let [x, y] of [
     [22, ground],
-    [212, ground - 78],
-    [16, ground - 49],
+    [212, ledges[2][2]],
+    [16, ledges[1][2]],
     [205, ground],
   ]) {
     r(x - 2, y - 10, 5, 8, cream);

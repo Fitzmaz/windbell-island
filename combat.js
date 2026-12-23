@@ -24,13 +24,10 @@ const populations = [
   ],
 ];
 let enemies = [],
-  slots = [],
   stance,
   combat,
   actions,
-  round = 0,
-  nextWave = 0,
-  normalKills = 0;
+  round = 0;
 const heightOf = [0, 49, 78];
 const distance = (a, b) =>
   Math.hypot(a.x - b.x, heightOf[a.lane] - heightOf[b.lane]);
@@ -69,55 +66,69 @@ function refreshSkills() {
 function makeEnemy(point, big = false, elite = false) {
   const z = s.zone;
   const max =
-    big && s.raid > 0
-      ? towerHp(s.raid)
+    s.raid > 0
+      ? Math.ceil(towerHp(s.raid) * (big ? 1 : elite ? 0.165 : 0.083))
       : (30 + levels[z] * 6 + z * z * 28) * (big ? 10 : elite ? 2 : 1);
   return { ...point, hp: max, max, big, elite, mark: 0, freeze: 0 };
-}
-function spawn(big = false) {
-  boss = big;
-  jump = dash = fox = null;
-  castEffects = [];
-  stance = null;
-  walking = false;
-  round = 0;
-  nextWave = 0;
-  normalKills = 0;
-  slots = populations[s.zone].flatMap((xs, lane) =>
-    xs.map((x) => ({ lane, x, id: lane * 1000 + x })),
-  );
-  enemies = big
-    ? [makeEnemy({ lane: 0, x: 160, id: -1 }, true)]
-    : slots.map((p) => makeEnemy(p));
-  mob = enemies[0];
-  refreshSkills();
-  aim();
-}
-function replenish() {
-  if (boss || (round < nextWave && enemies.length)) return;
-  const z = s.zone,
-    period = [3, 4, 3, 4, 3, 6][z];
-  nextWave = round + period;
-  const priority =
-    z === 4 ? (round % 2 ? 1 : 2) : z === 2 ? Math.floor(round / 3) % 3 : 0;
-  const empty = slots.filter((p) => !enemies.some((m) => m.id === p.id));
-  empty.sort(
-    (a, b) =>
-      (a.last ?? 0) - (b.last ?? 0) ||
-      Number(b.lane === priority) - Number(a.lane === priority),
-  );
-  for (const p of empty.slice(0, [2, 4, 3, 4, 3, 7][z])) {
-    const elite = normalKills >= 10 && !enemies.some((m) => m.elite);
-    if (elite) normalKills -= 10;
-    p.last = round;
-    enemies.push(makeEnemy(p, false, elite));
-  }
 }
 const bounds = [
   [10, 230],
   [10, 86],
   [151, 230],
 ];
+let randomTerrain = false;
+function terrain(randomize) {
+  if (!randomize && !randomTerrain) return;
+  randomTerrain = randomize;
+  // Leave enough room for two platforms, within a single jump of each other.
+  const left = randomize ? 78 + pick(39) : 96;
+  const right = randomize ? left + 24 + pick(24) : 141;
+  bounds[1][1] = left - 10;
+  bounds[2][0] = right + 10;
+  const low = 43 + pick(10),
+    high = 72 + pick(14);
+  [heightOf[1], heightOf[2]] = randomize
+    ? pick(2)
+      ? [low, high]
+      : [high, low]
+    : [49, 78];
+  scenery();
+}
+function towerPopulation() {
+  const elite = s.raid % 5 === 4;
+  return bounds.map(([lo, hi], lane) => {
+    const count = elite ? (lane ? 1 : 2) : lane ? 1 + pick(2) : 4 + pick(2);
+    return Array.from({ length: count }, (_, i) =>
+      Math.round(lo + ((hi - lo) * (i + 0.25 + Math.random() * 0.5)) / count),
+    );
+  });
+}
+function spawn(big = false, keepPosition = false) {
+  boss = big;
+  const tower = s.raid > 0;
+  terrain(tower && !big);
+  jump = dash = fox = null;
+  castEffects = [];
+  if (!keepPosition) stance = null;
+  walking = false;
+  round = 0;
+  const population = tower && !big ? towerPopulation() : populations[s.zone];
+  const slots = population.flatMap((xs, lane) =>
+    xs.map((x) => ({ lane, x, id: lane * 1000 + x })),
+  );
+  enemies = big
+    ? [makeEnemy({ lane: 0, x: 160, id: -1 }, true)]
+    : slots.map((p, i) =>
+        makeEnemy(
+          p,
+          false,
+          tower ? s.raid % 5 === 4 : s.wave % 2 === 0 && i === 0,
+        ),
+      );
+  mob = enemies[0];
+  refreshSkills();
+  aim();
+}
 const walkSpeed = 74;
 let destination,
   jump,
@@ -129,7 +140,7 @@ function aim() {
     mob = destination = null;
     return;
   }
-  // Finish a pursuit before changing lanes again, even if a wave respawns.
+  // Prefer continuing a pursuit over switching platforms.
   const priority = (m) =>
     Number(m.big) * 100 +
     Number(m.elite) * 20 +
@@ -336,15 +347,15 @@ function settle() {
   const dead = enemies.filter((m) => m.hp <= 0);
   if (!dead.length) return;
   enemies = enemies.filter((m) => m.hp > 0);
-  for (const m of dead) {
-    if (!m.big && !m.elite) normalKills++;
-    reward(m);
-  }
-  if (dead.some((m) => m.big)) {
-    spawn(s.raid >= 0);
+  for (const m of dead) reward(m);
+  if (!enemies.length) {
+    if (s.raid > 0) finishFloor();
+    else {
+      s.wave = boss ? 1 : s.wave + 1;
+      spawn(s.wave > mapWaves, true);
+    }
     return;
   }
-  if (!enemies.length) replenish();
   if (!enemies.includes(mob)) aim();
 }
 // A shot owns both its flight and its hit times. Keep references to the
@@ -662,21 +673,21 @@ function attackPose() {
   );
 }
 function tick(now = Date.now()) {
-  if (boss && s.raid > 0 && round >= towerTime) {
-    raidStop =
+  if (s.raid > 0 && round >= towerTime) {
+    leaveTower(
       "第 " +
-      s.raid +
-      " 层超时，剩余生命 " +
-      Math.ceil((mob.hp / mob.max) * 100) +
-      "%";
-    s.raid = -1;
-    spawn();
-    log(raidStop);
-    if (!offline) toast(raidStop);
+        s.raid +
+        " 层超时 · " +
+        (boss
+          ? "首领生命 " + Math.ceil((100 * mob.hp) / mob.max) + "%"
+          : "剩余 " + enemies.length + " 只") +
+        " · 下次从 " +
+        checkpoint() +
+        " 层开始",
+    );
     return;
   }
   round++;
-  replenish();
   aim();
   if (s.auto && s.hp < stat.hp * 0.35) useSkill(2, now);
   const c = combat,
@@ -696,6 +707,7 @@ function tick(now = Date.now()) {
       damage(t, p[10] * 6);
   }
   settle();
+  if (c !== combat) return;
   requestAttack(-1, now);
   c.speed += player.job === 1 ? 0 : p[5] * 3;
   if (c.speed >= 100) {
@@ -727,8 +739,10 @@ function tick(now = Date.now()) {
         1,
         Math.floor(
           (m.big && s.raid > 0
-            ? 65 + 8 * s.raid
-            : (2 + s.zone * 6) * (m.big ? 2 : 1)) *
+            ? 60 + 4 * s.raid
+            : s.raid > 0
+              ? (25 + 2 * s.raid) * (m.elite ? 1.4 : 1)
+              : (2 + s.zone * 6) * (m.big ? 2 : 1)) *
             (1 - stat.block),
         ) - stat.a[19],
       );
@@ -743,13 +757,14 @@ function tick(now = Date.now()) {
   }
   if (s.hp <= 0) {
     s.hp = stat.hp;
-    raidStop =
-      s.raid > 0 ? "风铃塔挑战失败，已返回秘境" : "体力耗尽，已返回草坡休息";
-    if (s.raid <= 0) s.zone = 0;
-    s.raid = -1;
+    if (s.raid > 0)
+      return leaveTower(
+        "第 " + s.raid + " 层战败 · 下次从 " + checkpoint() + " 层开始",
+      );
+    s.wave = 1;
+    if (!boss) s.zone = 0;
     spawn();
-    log(raidStop);
-    if (!offline) toast(raidStop);
+    log("体力耗尽，已恢复 · " + zones[s.zone]);
   } else if (s.auto && s.hp < stat.hp * 0.35) useSkill(2, now);
 }
 

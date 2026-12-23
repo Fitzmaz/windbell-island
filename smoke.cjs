@@ -36,7 +36,6 @@ async function run() {
       "＋",
       "保存",
       "✕",
-      "首领连战",
     ]) {
       if (text === "已穿戴格") {
         await p.locator(".gear-grid button").nth(0).click();
@@ -53,7 +52,6 @@ async function run() {
           tick();
           advanceCombat(1000, Date.now());
         }
-        if (boss) challenge();
         // Move cooldown deadlines back by the simulated eight hours.
         for (let slot = 0; slot < cd.length; slot++) cd[slot] -= 28800000;
         resume(28800);
@@ -65,10 +63,10 @@ async function run() {
           s.won[0],
         ];
       }),
-      [17, 31, 1, 1, 0],
+      [17, 37, 1, 1, 0],
     );
     await p.reload();
-    assert.deepEqual(await p.evaluate(() => [s.level, s.bag.length]), [17, 31]);
+    assert.deepEqual(await p.evaluate(() => [s.level, s.bag.length]), [17, 37]);
     assert.deepEqual(
       await p.evaluate(() => {
         for (let i = 1; i < 6; i++) {
@@ -78,7 +76,7 @@ async function run() {
         }
         return [s.level, s.zone, s.bag.length];
       }),
-      [60, 5, 181],
+      [60, 5, 249],
     );
     // Import a pre-update save with a full bag and an advanced warrior.
     await p.evaluate(() => {
@@ -616,6 +614,7 @@ async function run() {
       }
       s.level = 60;
       s.zone = 5;
+      s.wave = 1;
       for (let j = 0; j < 3; j++)
         for (let b = 0; b < 2; b++) {
           switchCharacter(j + 1);
@@ -994,6 +993,7 @@ async function run() {
           ({ x, y }, i) => x === arrows[0].x && y === arrows[0].y - i * rowStep,
         );
       damageLayout(start + damageLife + 200);
+      s.wave = 1;
       spawn();
       const now = start + 1000;
       for (const target of enemies) addDamageRow(target, 1234, true, now);
@@ -1071,7 +1071,7 @@ async function run() {
     await p.locator("#place").click();
     assert.deepEqual(
       await p.evaluate(() => {
-        const { raid, best, dust, ...state } = s;
+        const { raid, best, dust, slotRanks, wave, ...state } = s;
         const legacy = readSave(
           JSON.stringify({ format: "windbell-v4", state }),
         );
@@ -1079,57 +1079,121 @@ async function run() {
       }),
       [-1, 0, 0],
     );
-    await click("挑战新层");
-    assert.deepEqual(await p.evaluate(() => [boss, s.raid, mob.max]), [
-      true,
+    await click("开始爬塔");
+    assert.deepEqual(await p.evaluate(() => [boss, s.raid, randomTerrain]), [
+      false,
       1,
-      18000,
+      true,
     ]);
-    await p.reload();
-    assert.deepEqual(await p.evaluate(() => [boss, s.raid]), [true, 1]);
-    const raidResult = await p.evaluate(() => {
-      cd.fill(0);
-      s.auto = true;
-      resume(600);
-      const result = [
-        raidKills > 1,
-        s.best,
-        s.dust === 25 + raidKills,
-        boss,
-        report.includes("星砂"),
-        s.bag.filter((o) => o.repeatDrop).length <=
-          catalog.filter((d) => d.z === 5 && d.set).length * s.keepCount,
-      ];
-      closePanel();
-      return result;
-    });
-    assert.deepEqual(raidResult, [true, 1, true, true, true, true]);
-    await click("撤退");
-    const more = await p.evaluate(() => {
-      selected = player.wear[0];
-      const old = valueOfGear(selected)[1],
-        before = s.dust;
-      ascend();
-      ascend();
-      const copy = readSave(
-        JSON.stringify({ format: "windbell-v4", state: s }),
+    const result = await p.evaluate(() => {
+      const check = (test, message) => {
+        if (!test) throw new Error(message);
+      };
+      const clear = () => {
+        for (const m of enemies) m.hp = 0;
+        settle();
+      };
+      const bag = s.bag.length;
+      const layouts = new Set();
+      for (let n = 1; n <= 12; n++) {
+        check(s.raid === n && boss === (n % 5 === 0), "逐层前进 " + n);
+        if (!boss) {
+          layouts.add(JSON.stringify(ledges));
+          check(
+            enemies.every(
+              (m) =>
+                m.elite === (n % 5 === 4) &&
+                m.x >= bounds[m.lane][0] &&
+                m.x <= bounds[m.lane][1] &&
+                ledges[m.lane][2] === ground - heightOf[m.lane],
+            ),
+            "平台与怪物位置",
+          );
+        }
+        clear();
+      }
+      check(
+        s.best === 12 &&
+          s.dust === 15600 &&
+          s.bag.length === bag &&
+          layouts.size > 1,
+        "首通奖励和地形",
       );
-      const rankCheck =
-        copy.characters[0].wear[0].rank === 1 &&
-        s.dust === before - 20 &&
-        valueOfGear(selected)[1] === old + 3;
-      closePanel();
-      startRaid(2);
       round = towerTime;
       tick();
-      const timedOut = !boss && s.raid === -1 && s.zone === 5 && s.best === 1;
-      startRaid(0);
-      s.zone = 0;
-      spawn(true);
-      resume(300);
-      const repeated = raidKills > 3 && boss && s.raid === 0;
+      check(s.raid === -1 && !randomTerrain, "超时退塔");
+      startTower();
+      check(s.raid === 11, "十层起点");
+      clear();
+      clear();
+      check(s.dust === 15600, "重复无奖励");
+      for (let n = 13; n <= 21; n++) clear();
+      s.hp = 0;
+      s.auto = false;
+      tick();
+      check(s.raid === -1 && checkpoint() === 21, "战败退塔");
+      startTower();
+      check(s.raid === 21, "二十层起点");
+      s.auto = true;
+      cd.fill(0);
+      resume(600);
+      check(
+        s.best === 21 && s.raid === -1 && raidKills > 0 && s.dust === 46200,
+        "离线只打普通地图",
+      );
       closePanel();
-      travel(5);
+      startTower();
+      const legacy = structuredClone(s);
+      delete legacy.slotRanks;
+      legacy.best = 2;
+      legacy.dust = 0;
+      legacy.characters[0].wear[0].rank = 2;
+      legacy.characters[1].wear[0].rank = 1;
+      const copy = readSave(
+        JSON.stringify({ format: "windbell-v4", state: legacy }),
+      );
+      check(
+        copy.slotRanks[0] === 2 &&
+          copy.dust === 542 &&
+          !copy.characters[0].wear[0].rank &&
+          copy.characters[1].wear[0].lock,
+        "旧升阶迁移",
+      );
+      return s.raid;
+    });
+    assert.equal(result, 21);
+    await p.reload();
+    assert.deepEqual(
+      await p.evaluate(() => [s.raid, s.best, s.slotRanks[0]]),
+      [-1, 21, 0],
+    );
+    await click("装备");
+    await p.locator('[data-part="0"]').click();
+    await click("升阶 · 20 星砂");
+    const more = await p.evaluate(() => {
+      const rankCheck =
+        s.slotRanks[0] === 1 &&
+        s.dust === 46180 &&
+        s.characters.every(
+          (r) =>
+            valueOfGear(r.wear[0])[1] === valueOfGear(r.wear[0], 0)[1] + 3 &&
+            !r.wear[0].rank,
+        );
+      closePanel();
+      startTower();
+      for (let i = 21; i <= 30; i++) {
+        for (const m of enemies) m.hp = 0;
+        settle();
+      }
+      startTower();
+      const done = s.best === 30 && s.raid === -1 && s.dust === 92980;
+      travel(0);
+      const waves = [];
+      for (let i = 0; i < 6; i++) {
+        waves.push(boss ? 0 : s.wave);
+        for (const m of enemies) m.hp = 0;
+        settle();
+      }
       const comboStats = statsFor({});
       const oldScore = rating(comboStats);
       comboStats.a[9] = 10;
@@ -1138,18 +1202,24 @@ async function run() {
         (comboStats.atk + comboStats.a[15]) *
         (1 + ((8 + comboStats.a[2]) / 100) * (0.6 + comboStats.a[14] / 100)) *
         0.5;
-      return [
-        rankCheck,
-        timedOut,
-        repeated,
-        !boss && s.raid === -1,
-        Math.abs(expected - delta) < 1,
-      ];
+      return [rankCheck, done, waves, Math.abs(expected - delta) < 1];
     });
-    assert.deepEqual(more, [true, true, true, true, true]);
+    assert.deepEqual(more, [true, true, [1, 2, 3, 4, 0, 1], true]);
+    await click("装备");
+    await click("全部升至 30 阶 · 92,980 星砂");
+    await p.reload();
+    assert.deepEqual(
+      await p.evaluate(() => [
+        s.dust,
+        s.slotRanks.every((n) => n === 30),
+        s.best,
+        allSlotCost(),
+      ]),
+      [0, true, 30, 0],
+    );
     assert.deepEqual(errors, []);
     console.log(
-      "通过：风铃塔、首领离线连战、升阶、连击评分、折返风矢双向穿透和击杀去重、双星结界和星核脉冲、连射伤害逐行上叠、群攻数字固定、攻击前后摇与手动排队、伙伴扑击、行走、跳跃、突进、角色增删、同职业切换、共享背包、装备、强化、技能、首领、离线收益、存档、等级上限、职业配装、武器互斥、整套评分、后台强化、卷轴迁移、背包保留数量、评分淘汰、筛选、职业图鉴、制作返回、双重评分、自动战斗、冷却动画、存档导入导出、错误文件保护、六分支技能、长按加点、洗点和前置校验",
+      "通过：风铃塔随机平台、十层起点、自动波次首领、槽位升阶与迁移、连击评分、折返风矢双向穿透和击杀去重、双星结界和星核脉冲、连射伤害逐行上叠、群攻数字固定、攻击前后摇与手动排队、伙伴扑击、行走、跳跃、突进、角色增删、同职业切换、共享背包、装备、强化、技能、首领、离线收益、存档、等级上限、职业配装、武器互斥、整套评分、后台强化、卷轴迁移、背包保留数量、评分淘汰、筛选、职业图鉴、制作返回、双重评分、自动战斗、冷却动画、存档导入导出、错误文件保护、六分支技能、长按加点、洗点和前置校验",
     );
   } finally {
     await browser.close();
