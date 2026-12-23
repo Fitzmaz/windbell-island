@@ -800,7 +800,7 @@ async function run() {
           check(actions[1].name === skillNames[j][1], "切回原技能");
           plan.original[1] = false;
           refreshSkills();
-          const hits = targets(actions[1]);
+          let hits = targets(actions[1]);
           if (j === 1 && b === 0)
             check(
               hits.length === 14 &&
@@ -808,6 +808,33 @@ async function run() {
                 actions[1].count === 15,
               "全屏",
             );
+          if (j === 1 && b === 0) {
+            const now = Date.now();
+            const wasAuto = s.auto;
+            s.auto = true;
+            s.hp = stat.hp;
+            cd.fill(0);
+            check(shouldUseArea(hits), "满波放落雷");
+            requestAttack(1, now, true);
+            beginAttack(now);
+            enemies = [(mob = hits.find((t) => !t.elite))];
+            combat.wait = 10;
+            advanceCombat(300, now + 300);
+            check(
+              !cd[1] && !skillPending(1) && !shouldUseArea([mob]),
+              "前摇中只剩一只，保留群攻",
+            );
+            check(requestAttack(1, now + 300), "手动可对单怪放群攻");
+            advanceCombat(300, now + 600);
+            check(cd[1] > now + 600, "手动施法生效");
+            cd.fill(0);
+            spawn(true);
+            check(shouldUseArea([mob]), "首领不留群攻");
+            s.auto = wasAuto;
+            spawn();
+            hits = targets(actions[1]);
+            check(shouldUseArea(hits), "新波可放群攻");
+          }
           if (j === 0 || (j === 2 && b === 0))
             check(
               hits.every((t) => t.lane === stance.lane),

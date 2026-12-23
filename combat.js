@@ -127,15 +127,15 @@ const fieldMaps = [
     sky: ["#2355a0", "#71cbed", "#effaff"],
     platforms: [[24, 216, 71]],
     pack: [
-      [40, 80, 160, 200],
-      [47, 120, 193],
+      [90, 110, 130, 150],
+      [78, 120, 162],
     ],
   },
   {
     style: "三卫守门",
     sky: ["#42153e", "#c23e5f", "#ff9e71"],
     platforms: [],
-    pack: [[65, 120, 175]],
+    pack: [[88, 120, 152]],
   },
 ];
 let randomTerrain = false,
@@ -233,6 +233,19 @@ function aim() {
     Number(player.job === 2 && m.mark > round) * 10 -
     (stance ? distance(m, stance) / 100 : 0);
   mob = enemies.reduce((best, m) => (priority(m) > priority(best) ? m : best));
+  const [lo, hi] = bounds[mob.lane];
+  // Shoot down a crowded lane from the nearer end instead of splitting the pack.
+  if (
+    field === fieldMaps[1] &&
+    actions[1].shape === "直线" &&
+    enemies.length >= 5
+  ) {
+    const dir = (stance?.x ?? lo) <= (lo + hi) / 2 ? 1 : -1;
+    destination = { x: dir === 1 ? lo : hi, lane: 0, dir };
+    stance ??= { ...destination };
+    stance.dir = Math.sign(mob.x - stance.x) || dir;
+    return;
+  }
   const holdCenter = field === fieldMaps[3] && !boss;
   if (melee && !jump && (holdCenter || reachable(mob))) {
     const dir = Math.sign(mob.x - stance.x) || stance.dir;
@@ -240,7 +253,6 @@ function aim() {
     if (!dash) stance.dir = dir;
     return;
   }
-  const [lo, hi] = bounds[mob.lane];
   let dir = mob.x < (lo + hi) / 2 ? -1 : 1;
   const gap =
     player.job === 2
@@ -646,6 +658,11 @@ function strike(action, now) {
     c.charge = 0;
     cd[0] = Math.max(0, cd[0] - p[11] * 300);
   }
+  const flanked =
+    j === 0 &&
+    id === 5 &&
+    list.some((t) => t.x < stance.x) &&
+    list.some((t) => t.x > stance.x);
   for (const m of list) {
     let amount = power + bonus;
     if (slot === 1 && j === 1 && p[4] && m.mark > round) {
@@ -656,10 +673,13 @@ function strike(action, now) {
       if (b === 0 && p[9]) c.charge = Math.min(3, c.charge + 1);
     }
     if (j === 0) {
-      if (id === 2 && m.hp <= m.max * 0.35) amount *= 1.5;
+      if (flanked) amount *= 1.75;
+      if (id === 2)
+        amount *= m.big || m.elite ? 2 : m.hp <= m.max * 0.35 ? 1.5 : 1;
       if (id === 1 && n >= 20) amount *= 1.5;
       if (id === 3) amount += p[11] * 6;
     } else if (j === 1) {
+      if (id === 5 && m.elite) amount *= 2;
       if (id === 4) amount += 70;
       if (id === 1 && n >= 15) m.freeze = round + (m.big ? 0 : 2);
       if (slot >= 0) amount *= 1 + p[5] * 0.02;
@@ -675,6 +695,7 @@ function strike(action, now) {
     if (slot === 0 && n) m.mark = round + (j === 0 ? 5 : 6);
   }
   if (j === 0) {
+    if (id === 2 && list[0].hp <= 0) delay = durations[slot];
     if (id === 4) c.guard = round + 4;
     if ((id === 1 && n >= 10) || id === 5) {
       c.shield = Math.ceil(list.length * stat.hp * (id === 5 ? 0.03 : 0.02));
@@ -697,6 +718,7 @@ function strike(action, now) {
         t.mark = round + 6;
     if (id === 2 && p[9]) c.charge = Math.min(3, c.charge + 1);
     if (id === 5) {
+      if (list.filter((t) => t.elite).length >= 2) delay += 3000;
       if (p[10])
         s.hp += Math.floor(
           (stat.hp *
@@ -742,6 +764,25 @@ function skillPending(slot) {
     combat.queue.some((entry) => entry.slot === slot)
   );
 }
+function shouldUseArea(list) {
+  if (!list.length) return false;
+  const relic = activeRelic();
+  const action = actions[1];
+  if (
+    boss ||
+    (relic === 1 && action.shape === "突进") ||
+    (relic === 7 && action.shape === "双星") ||
+    s.hp < stat.hp * 0.35
+  )
+    return true;
+  // Save the cooldown for the next wave, even if the last mob takes a few ticks.
+  if (enemies.length === 1 && s.raid < 0)
+    return mob.elite && mob.hp > stat.atk * 3;
+  const desired = action.shape === "全屏" ? 6 : action.count <= 3 ? 2 : 3;
+  if (action.shape === "环身" && field === fieldMaps[3] && combat.wait < 2)
+    return list.length >= Math.min(action.count, enemies.length);
+  return list.length >= desired || combat.wait >= 2;
+}
 function requestAttack(slot, now, automatic = false) {
   if (slot >= 0) {
     if (now < cd[slot] || skillPending(slot) || !targets(actions[slot]).length)
@@ -755,10 +796,14 @@ function beginAttack(now) {
     const { slot, automatic } = combat.queue.shift();
     if (automatic && !s.auto) continue;
     if (slot >= 0) {
-      if (now < cd[slot] || !targets(actions[slot]).length) continue;
+      if (now < cd[slot]) continue;
+      const list = targets(actions[slot]);
+      if (!list.length || (automatic && slot === 1 && !shouldUseArea(list)))
+        continue;
     } else if (jump || dash || !inBasicRange()) continue;
     combat.attack = {
       slot,
+      automatic,
       elapsed: 0,
       hit: false,
       dir: stance.dir,
@@ -809,7 +854,8 @@ function advanceCombat(ms, now) {
           effect.pulseAt = performance.now() - effect.start;
           effect.duration = effect.pulseAt + 520;
         }
-        for (const target of list) damage(target, power);
+        for (const target of list)
+          damage(target, target.elite ? power * 2 : power);
         settle();
         changed = true;
       }
@@ -817,6 +863,13 @@ function advanceCombat(ms, now) {
     if (!attack || state !== combat) continue;
     if (!attack.hit && attack.elapsed >= attack.windup) {
       attack.hit = true;
+      if (attack.automatic && attack.slot === 1) {
+        if (!shouldUseArea(targets(actions[1]))) {
+          state.attack = null;
+          continue;
+        }
+        state.wait = 0;
+      }
       const landed = strike(
         attack.slot < 0 ? null : actions[attack.slot],
         Math.round(now - ms),
@@ -870,6 +923,16 @@ function tick(now = Date.now()) {
       sendFox(prey);
       const power = (40 + p[10] * 5) * (1 + p[8] * 0.03);
       damage(prey, power * (activeRelic() === 11 ? 2 : 1));
+      if (prey.lane !== stance.lane) {
+        for (const t of enemies)
+          if (
+            t !== prey &&
+            t.lane === prey.lane &&
+            !t.elite &&
+            distance(t, prey) <= 48
+          )
+            damage(t, power);
+      }
       if (activeRelic() === 10)
         damage(enemies.find((t) => t !== prey) || prey, power * 0.7);
     }
@@ -878,9 +941,7 @@ function tick(now = Date.now()) {
   if (!jump && c.shield && player.job === 0 && player.branch === 1 && p[10]) {
     if (activeRelic() === 3) damage(mob, p[10] * (player.wear[9] ? 36 : 27));
     else
-      for (const t of enemies
-        .filter((m) => distance(m, stance) <= 34)
-        .slice(0, 3))
+      for (const t of enemies.filter((m) => distance(m, stance) <= 34))
         damage(t, p[10] * 6);
   }
   settle();
@@ -894,12 +955,9 @@ function tick(now = Date.now()) {
   if (s.auto) {
     requestAttack(0, now, true);
     if (now >= cd[1] && !skillPending(1)) {
-      const enough =
-        targets(actions[1]).length >=
-        (actions[1].shape === "全屏" ? 6 : actions[1].count === 3 ? 2 : 3);
-      if (boss || enough || ++c.wait >= 3) {
-        if (requestAttack(1, now, true)) c.wait = 0;
-      }
+      const list = targets(actions[1]);
+      if (shouldUseArea(list)) requestAttack(1, now, true);
+      else if (list.length) c.wait++;
     }
   }
   if (round % 2 === 0) {
