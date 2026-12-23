@@ -5,7 +5,7 @@ const { pathToFileURL } = require("node:url");
 async function run() {
   const browser = await chromium.launch({ channel: "chrome" });
   try {
-    const p = await browser.newPage({
+    let p = await browser.newPage({
       viewport: { width: 390, height: 844 },
       isMobile: true,
       hasTouch: true,
@@ -36,7 +36,7 @@ async function run() {
       "＋",
       "保存",
       "✕",
-      "挑战首领",
+      "首领连战",
     ]) {
       if (text === "已穿戴格") {
         await p.locator(".gear-grid button").nth(0).click();
@@ -49,10 +49,11 @@ async function run() {
     }
     assert.deepEqual(
       await p.evaluate(() => {
-        for (let i = 0; i < 45; i++) {
+        for (let i = 0; i < 45 && !s.won.includes(0); i++) {
           tick();
           advanceCombat(1000, Date.now());
         }
+        if (boss) challenge();
         // Move cooldown deadlines back by the simulated eight hours.
         for (let slot = 0; slot < cd.length; slot++) cd[slot] -= 28800000;
         resume(28800);
@@ -164,7 +165,7 @@ async function run() {
       await p.screenshot({ path: process.env.VIEW_PREVIEW });
     await p.locator('[data-part="0"]').click();
     await click("详情");
-    await click("强化");
+    await click("强化 / 升阶");
     const forgeText = await p.locator("#sheet").innerText();
     assert.deepEqual(forgeText.match(/\d+%/g), ["100%", "70%", "15%"]);
     assert.match(forgeText, /Lv\.1 /);
@@ -1059,9 +1060,96 @@ async function run() {
       return [match, visible, pulse, ended, castEffects[0].centers.length];
     });
     assert.deepEqual(wards, [true, true, true, true, 1]);
+    p = await browser.newPage({
+      viewport: { width: 390, height: 844 },
+      isMobile: true,
+      hasTouch: true,
+    });
+    p.on("pageerror", (err) => errors.push(err.message));
+    p.setDefaultTimeout(5000);
+    await p.goto(pathToFileURL(__dirname + "/windbell-max.html").href);
+    await p.locator("#place").click();
+    assert.deepEqual(
+      await p.evaluate(() => {
+        const { raid, best, dust, ...state } = s;
+        const legacy = readSave(
+          JSON.stringify({ format: "windbell-v4", state }),
+        );
+        return [legacy.raid, legacy.best, legacy.dust];
+      }),
+      [-1, 0, 0],
+    );
+    await click("挑战新层");
+    assert.deepEqual(await p.evaluate(() => [boss, s.raid, mob.max]), [
+      true,
+      1,
+      18000,
+    ]);
+    await p.reload();
+    assert.deepEqual(await p.evaluate(() => [boss, s.raid]), [true, 1]);
+    const raidResult = await p.evaluate(() => {
+      cd.fill(0);
+      s.auto = true;
+      resume(600);
+      const result = [
+        raidKills > 1,
+        s.best,
+        s.dust === 25 + raidKills,
+        boss,
+        report.includes("星砂"),
+        s.bag.filter((o) => o.repeatDrop).length <=
+          catalog.filter((d) => d.z === 5 && d.set).length * s.keepCount,
+      ];
+      closePanel();
+      return result;
+    });
+    assert.deepEqual(raidResult, [true, 1, true, true, true, true]);
+    await click("撤退");
+    const more = await p.evaluate(() => {
+      selected = player.wear[0];
+      const old = valueOfGear(selected)[1],
+        before = s.dust;
+      ascend();
+      ascend();
+      const copy = readSave(
+        JSON.stringify({ format: "windbell-v4", state: s }),
+      );
+      const rankCheck =
+        copy.characters[0].wear[0].rank === 1 &&
+        s.dust === before - 20 &&
+        valueOfGear(selected)[1] === old + 3;
+      closePanel();
+      startRaid(2);
+      round = towerTime;
+      tick();
+      const timedOut = !boss && s.raid === -1 && s.zone === 5 && s.best === 1;
+      startRaid(0);
+      s.zone = 0;
+      spawn(true);
+      resume(300);
+      const repeated = raidKills > 3 && boss && s.raid === 0;
+      closePanel();
+      travel(5);
+      const comboStats = statsFor({});
+      const oldScore = rating(comboStats);
+      comboStats.a[9] = 10;
+      const delta = rating(comboStats) - oldScore;
+      const expected =
+        (comboStats.atk + comboStats.a[15]) *
+        (1 + ((8 + comboStats.a[2]) / 100) * (0.6 + comboStats.a[14] / 100)) *
+        0.5;
+      return [
+        rankCheck,
+        timedOut,
+        repeated,
+        !boss && s.raid === -1,
+        Math.abs(expected - delta) < 1,
+      ];
+    });
+    assert.deepEqual(more, [true, true, true, true, true]);
     assert.deepEqual(errors, []);
     console.log(
-      "通过：折返风矢双向穿透和击杀去重、双星结界和星核脉冲、连射伤害逐行上叠、群攻数字固定、攻击前后摇与手动排队、伙伴扑击、行走、跳跃、突进、角色增删、同职业切换、共享背包、装备、强化、技能、首领、离线收益、存档、等级上限、职业配装、武器互斥、整套评分、后台强化、卷轴迁移、背包保留数量、评分淘汰、筛选、职业图鉴、制作返回、双重评分、自动战斗、冷却动画、存档导入导出、错误文件保护、六分支技能、长按加点、洗点和前置校验",
+      "通过：风铃塔、首领离线连战、升阶、连击评分、折返风矢双向穿透和击杀去重、双星结界和星核脉冲、连射伤害逐行上叠、群攻数字固定、攻击前后摇与手动排队、伙伴扑击、行走、跳跃、突进、角色增删、同职业切换、共享背包、装备、强化、技能、首领、离线收益、存档、等级上限、职业配装、武器互斥、整套评分、后台强化、卷轴迁移、背包保留数量、评分淘汰、筛选、职业图鉴、制作返回、双重评分、自动战斗、冷却动画、存档导入导出、错误文件保护、六分支技能、长按加点、洗点和前置校验",
     );
   } finally {
     await browser.close();

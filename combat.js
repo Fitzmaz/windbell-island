@@ -68,7 +68,10 @@ function refreshSkills() {
 }
 function makeEnemy(point, big = false, elite = false) {
   const z = s.zone;
-  const max = (30 + levels[z] * 6 + z * z * 28) * (big ? 10 : elite ? 2 : 1);
+  const max =
+    big && s.raid > 0
+      ? towerHp(s.raid)
+      : (30 + levels[z] * 6 + z * z * 28) * (big ? 10 : elite ? 2 : 1);
   return { ...point, hp: max, max, big, elite, mark: 0, freeze: 0 };
 }
 function spawn(big = false) {
@@ -338,7 +341,7 @@ function settle() {
     reward(m);
   }
   if (dead.some((m) => m.big)) {
-    spawn();
+    spawn(s.raid >= 0);
     return;
   }
   if (!enemies.length) replenish();
@@ -471,7 +474,7 @@ function strike(action, now) {
       : [];
   if (!list.length || !mob) return false;
   const { shape, power = 100, slot = -1, id = -1, n = 0 } = action || {};
-  const combo = pick(100) < stat.a[9] ? 2 : 1;
+  const combo = pick(100) < stat.a[9] ? 1 + comboBonus : 1;
   if (j === 2) {
     fireArrows(action || {}, list, combo);
     if (slot >= 0) cd[slot] = now + durations[slot];
@@ -659,6 +662,19 @@ function attackPose() {
   );
 }
 function tick(now = Date.now()) {
+  if (boss && s.raid > 0 && round >= towerTime) {
+    raidStop =
+      "第 " +
+      s.raid +
+      " 层超时，剩余生命 " +
+      Math.ceil((mob.hp / mob.max) * 100) +
+      "%";
+    s.raid = -1;
+    spawn();
+    log(raidStop);
+    if (!offline) toast(raidStop);
+    return;
+  }
   round++;
   replenish();
   aim();
@@ -709,8 +725,12 @@ function tick(now = Date.now()) {
     for (const m of attackers) {
       let hit = Math.max(
         1,
-        Math.floor((2 + s.zone * 6) * (m.big ? 2 : 1) * (1 - stat.block)) -
-          stat.a[19],
+        Math.floor(
+          (m.big && s.raid > 0
+            ? 65 + 8 * s.raid
+            : (2 + s.zone * 6) * (m.big ? 2 : 1)) *
+            (1 - stat.block),
+        ) - stat.a[19],
       );
       if (c.guard > round) {
         hit = Math.ceil(hit * 0.4);
@@ -723,9 +743,13 @@ function tick(now = Date.now()) {
   }
   if (s.hp <= 0) {
     s.hp = stat.hp;
-    s.zone = 0;
+    raidStop =
+      s.raid > 0 ? "风铃塔挑战失败，已返回秘境" : "体力耗尽，已返回草坡休息";
+    if (s.raid <= 0) s.zone = 0;
+    s.raid = -1;
     spawn();
-    log("体力耗尽，已返回草坡休息");
+    log(raidStop);
+    if (!offline) toast(raidStop);
   } else if (s.auto && s.hp < stat.hp * 0.35) useSkill(2, now);
 }
 

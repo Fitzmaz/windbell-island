@@ -72,6 +72,16 @@ let s = data || {
   time: Date.now(),
 };
 
+const towerLimit = 12,
+  towerTime = 30,
+  comboBonus = 0.5;
+const towerHp = (n) => Math.round(18000 * 1.12 ** (n - 1));
+function raidDefaults(v) {
+  v.raid ??= -1; // -1 normal map or single fight, 0 repeating boss, positive tower floor
+  v.best ??= 0;
+  v.dust ??= 0;
+}
+raidDefaults(s);
 s.keepCount ??= 3;
 // Merge retired 40% rolls into 70% rolls within the same equipment category.
 if (s.scroll.length === 12) {
@@ -208,7 +218,7 @@ function gearType(d) {
 }
 function valueOfGear(o) {
   const d = def(o),
-    base = o.base + o.bonus;
+    base = o.base + o.bonus + (o.rank || 0) * (d.p === 0 ? 3 : 1);
   if (d.p === 0 && d.job === 0 && d.kind === "单手")
     return ["攻击", Math.ceil(base * 0.72)];
   if (d.kind === "治疗") return ["每击回血", base];
@@ -224,6 +234,7 @@ const def = (o) => catalog[o.id],
     levels[def(o).z] +
     " " +
     def(o).name +
+    (o.rank ? " 〔" + o.rank + "阶〕" : "") +
     (o.plus ? " +" + o.plus : "") +
     "</span>";
 function make(d, q) {
@@ -368,6 +379,8 @@ function readSave(text) {
       int(o.q, 0, 4) &&
       int(o.a, 0, aff.length - 1) &&
       int(o.v, 1, 1000) &&
+      (o.rank === undefined || int(o.rank, 1, v.best ?? 0)) &&
+      (o.repeatDrop === undefined || typeof o.repeatDrop === "boolean") &&
       int(o.base, 1, 10000) &&
       int(o.used, 0, limit(def(o).p)) &&
       int(o.plus, 0, o.used) &&
@@ -430,6 +443,10 @@ function readSave(text) {
     v.gearVersion !== 2 ||
     !int(v.time, 1, 8640000000000000) ||
     !int(v.level, 1, 60) ||
+    !int(v.best ?? 0, 0, v.level === 60 ? towerLimit : 0) ||
+    !int(v.dust ?? 0) ||
+    !int(v.raid ?? -1, -1, Math.min(towerLimit, (v.best ?? 0) + 1)) ||
+    (v.raid > 0 && (v.zone !== 5 || v.level !== 60)) ||
     !int(v.zone, 0, zones.length - 1) ||
     ![v.exp, v.gold, v.hp, v.ore, v.kills].every((x) => int(x)) ||
     !int(v.filter, 0, 3) ||
@@ -446,6 +463,7 @@ function readSave(text) {
     throw new Error("invalid save");
   if (format === "windbell-v3") migrateBuilds(v);
   else if (format !== "windbell-v4") migrateCharacters(v);
+  raidDefaults(v);
   return v;
 }
 function ask(title, message, accept) {
@@ -512,7 +530,12 @@ async function importSave(input) {
 }
 
 function protectedGear(item) {
-  return item.lock || item.used > 0 || def(item).set;
+  return (
+    item.lock ||
+    item.used > 0 ||
+    !!item.rank ||
+    (def(item).set && !item.repeatDrop)
+  );
 }
 // Score a single piece against an empty loadout. Shared gear uses its best eligible job.
 function itemScore(item) {
@@ -548,7 +571,7 @@ function trimCopies(item) {
 function collect(o) {
   if (!s.seen.includes(o.id)) s.seen.push(o.id);
   drops++;
-  if (o.q < s.filter && !protectedGear(o)) {
+  if (o.q < s.filter && !def(o).set && !protectedGear(o)) {
     sell(o);
     return;
   }
@@ -559,7 +582,7 @@ function sell(o) {
   s.ore++;
   sold++;
 }
-function drop(rare = false) {
+function drop(rare = false, repeatDrop = false) {
   let pool = catalog.filter(
     (d) =>
       d.z === s.zone &&
@@ -568,22 +591,12 @@ function drop(rare = false) {
   );
 
   let n = pick(100);
-  collect(
-    make(
-      pool[pick(pool.length)],
-      rare
-        ? 3 + pick(2)
-        : n < 15
-          ? 0
-          : n < 70
-            ? 1
-            : n < 92
-              ? 2
-              : n < 99
-                ? 3
-                : 4,
-    ),
+  const loot = make(
+    pool[pick(pool.length)],
+    rare ? 3 + pick(2) : n < 15 ? 0 : n < 70 ? 1 : n < 92 ? 2 : n < 99 ? 3 : 4,
   );
+  if (repeatDrop) loot.repeatDrop = true;
+  collect(loot);
 }
 function reward(victim) {
   const boss = victim.big,
@@ -626,10 +639,18 @@ function reward(victim) {
       );
   }
   if (boss) {
+    const repeat = s.raid >= 0 && s.raid <= s.best && s.won.includes(z);
     if (!s.won.includes(z)) s.won.push(z);
-    drop(true);
+    raidKills++;
+    if (s.raid > 0) {
+      const first = s.raid > s.best;
+      s.dust += s.raid * (first ? 26 : 1);
+      s.best = Math.max(s.best, s.raid);
+      if (first && !offline) toast("首通 " + s.raid + " 层 · 已解锁装备升阶");
+    }
+    drop(true, repeat);
     s.ore += 5;
-    toast("首领已击败！获得专属装备");
+    if (!offline && s.raid < 0) toast("首领已击败！获得专属装备");
   } else if (s.kills === 1 || pick(100) < 15 + a[5]) drop();
   if (boss || pick(100) < 9) {
     let i = pick(s.scroll.length);
@@ -640,6 +661,7 @@ function reward(victim) {
 function travel(i) {
   if (i < 0 || i >= 6) return panel(3);
   if (s.level < levels[i]) return toast("需要 Lv." + levels[i]);
+  s.raid = -1;
   s.zone = i;
   damageStacks.length = 0;
   spawn();
@@ -648,15 +670,118 @@ function travel(i) {
   hud();
   save();
 }
-function challenge() {
-  if (boss) {
-    spawn();
-    log("已退出挑战");
-  } else {
-    spawn(true);
-    log("花冠领主出现了！");
+let raidKills = 0,
+  raidStop = "",
+  chosenFloor = 1;
+function startRaid(floor) {
+  if (floor > 0) {
+    if (s.level < 60 || floor > Math.min(towerLimit, s.best + 1)) return;
+    s.zone = 5;
   }
+  s.raid = floor;
+  raidStop = "";
+  raidKills = 0;
+  damageStacks.length = 0;
+  spawn(true);
+  log(
+    floor > 0
+      ? "进入风铃塔 " + floor + " 层"
+      : floor === 0
+        ? "首领连战开始"
+        : "花冠领主出现了！",
+  );
+  closePanel();
+}
+function challenge() {
+  if (!boss) return startRaid(0);
+  s.raid = -1;
+  spawn();
+  log("已退出挑战");
   hud();
+  save();
+}
+function raidPanel() {
+  let html = card(
+    row(
+      "<b>" + zones[s.zone] + " · 首领</b>",
+      boss
+        ? btn("退出挑战", "challenge();closePanel()")
+        : btn("单次挑战", "startRaid(-1)", true) +
+            btn("首领连战", "startRaid(0)"),
+    ) +
+      "<small>连战可离线，换图或战败停止。首通专属装备保留，连战重复掉落按同名评分保留前 " +
+      s.keepCount +
+      " 件。</small>",
+  );
+  if (s.level < 60)
+    return html + card("风铃塔 · Lv.60 开放限时首领挑战与装备升阶");
+  const max = Math.min(towerLimit, s.best + 1);
+  chosenFloor = clamp(chosenFloor, 1, max);
+  const n = chosenFloor;
+  return (
+    html +
+    card(
+      row(
+        "<b>风铃塔 · 已通关 " + s.best + "/" + towerLimit + " 层</b>",
+        "星砂 " + fmt(s.dust),
+      ) +
+        '<div class="branchTabs">' +
+        btn("‹", "chosenFloor--;panel(3)", true, n === 1) +
+        "<b>第 " +
+        n +
+        " 层</b>" +
+        btn("›", "chosenFloor++;panel(3)", true, n === max) +
+        "</div>" +
+        row(
+          "生命 " + fmt(towerHp(n)) + " · 限时 " + towerTime + " 秒",
+          btn(n > s.best ? "挑战新层" : "本层连战", "startRaid(" + n + ")"),
+        ) +
+        "<small>每胜获得 " +
+        n +
+        " 星砂" +
+        (n > s.best ? "，首通额外 +" + n * 25 : "") +
+        "。通关后装备可升至对应阶数。胜利后重复本层，失败回到 6-1。</small>",
+    )
+  );
+}
+function ascend() {
+  const o = selected,
+    rank = (o.rank || 0) + 1;
+  if (
+    rank > s.best ||
+    s.dust < rank * 20 ||
+    (!s.bag.includes(o) && !Object.values(loadout()).includes(o))
+  )
+    return;
+  s.dust -= rank * 20;
+  o.rank = rank;
+  panel(7);
+  toast("升阶成功 · " + rank + " 阶");
+}
+function ascentPanel(o) {
+  if (s.level < 60) return "";
+  const rank = (o.rank || 0) + 1;
+  const next = valueOfGear({ ...o, rank });
+  return card(
+    row(
+      "<b>升阶 · " + (rank - 1) + " / " + s.best + "</b>",
+      "星砂 " + fmt(s.dust),
+    ) +
+      (rank > s.best
+        ? rank > towerLimit
+          ? "已达最高阶"
+          : "通关风铃塔第 " + rank + " 层解锁下一阶"
+        : row(
+            next[0] + " " + valueOfGear(o)[1] + " → " + next[1],
+            btn(
+              "升阶 · " + rank * 20 + " 星砂",
+              "ascend()",
+              false,
+              s.dust < rank * 20,
+            ),
+          )) +
+      "<small>必定成功，不消耗强化次数。升阶绑定本件装备。</small>",
+  );
 }
 const icons = Object.fromEntries(
   [
@@ -801,11 +926,17 @@ function hud() {
     " " +
     (s.gold > 99999 ? (s.gold / 10000).toFixed(1) + "万" : fmt(s.gold));
   $("place").innerHTML =
-    "<b>" +
-    (s.zone + 1) +
-    "-1</b> " +
-    zones[s.zone] +
-    (s.level < 60 && s.level >= levels[s.zone] + 16 ? " · 换图" : " ›");
+    s.raid > 0
+      ? "风铃塔 " + s.raid + " 层 · " + Math.max(0, towerTime - round) + "s ›"
+      : "<b>" +
+        (s.zone + 1) +
+        "-1</b> " +
+        zones[s.zone] +
+        (s.level === 60
+          ? " · 风铃塔 ›"
+          : s.level >= levels[s.zone] + 16
+            ? " · 换图"
+            : " ›");
   $("xp").firstChild.style.width =
     (s.level === 60 ? 100 : (s.exp / need()) * 100) + "%";
   $("nav").children[3].className = s.bag.length ? "dot" : "";
@@ -826,7 +957,7 @@ function hud() {
   });
   belt.classList.toggle("automatic", s.auto);
   belt.querySelector(".auto span").textContent = s.auto ? "全自动" : "半自动";
-  belt.querySelector(".boss").textContent = boss ? "撤退" : "挑战首领";
+  belt.querySelector(".boss").textContent = boss ? "撤退" : "首领连战";
   paintCooldowns(Date.now());
   c = $("portrait").getContext("2d");
   c.clearRect(0, 0, 30, 30);
@@ -896,6 +1027,7 @@ const desc = (o) =>
   " +" +
   o.v +
   ([0, 10, 11, 12, 15, 16, 19].includes(o.a) ? "" : "%") +
+  (o.a === 9 ? " · 触发时追加50%伤害" : "") +
   (o.lock ? "　已锁定" : "") +
   "</small>";
 let displayedBag = [],
@@ -1065,7 +1197,7 @@ function rating({ job, atk, hp, a, block }) {
   const damage =
     (atk + a[15] + (job === 1 && s.level >= 10 ? 5 : 0)) *
     (1 + Math.min(1, (8 + a[2]) / 100) * (0.6 + a[14] / 100)) *
-    (1 + Math.min(1, a[9] / 100)) *
+    (1 + comboBonus * Math.min(1, a[9] / 100)) *
     (1 + (a[6] + a[17]) / 500);
   const sustain = hp / (12 * (1 - block)) + a[7] * 2 + a[16] + a[19];
   const farming = (a[3] + a[4] + a[8] + a[13] + a[18]) / 4 + a[5];
@@ -1078,7 +1210,7 @@ function gearScore(role) {
 // slots involved in the swap, including a shield displaced by a greatsword.
 let compareBy = "baseDelta";
 function unenhanced(item) {
-  return item?.bonus ? { ...item, bonus: 0 } : item;
+  return item?.bonus || item?.rank ? { ...item, bonus: 0, rank: 0 } : item;
 }
 function comparison(item) {
   const p = def(item).p;
@@ -1143,7 +1275,7 @@ function picker(p) {
       compareBy !== "baseDelta",
     ) +
     btn("按当前收益排序", "compareBy='delta';panel(9)", compareBy !== "delta") +
-    "<br><small>分数均为相对当前装备的变化。未强化会扣除双方卷轴加成，现在换则保留实际强化。</small>";
+    "<br><small>分数均为相对当前装备的变化。未强化会扣除双方卷轴和升阶加成，现在换则保留实际加成。</small>";
   if (!list.length)
     return (
       html +
@@ -1369,6 +1501,7 @@ function panel(i) {
     viewed = player;
     bookJob = player.job;
   }
+  if (i === 3 && !same) chosenFloor = Math.min(towerLimit, s.best + 1);
   if (i === 2 && !same) startDraft();
   page = i;
   if (i === 9) displayedBag = s.bag.slice();
@@ -1460,6 +1593,7 @@ function panel(i) {
   if (i === 2) t = skillPanel();
   if (i === 3)
     t =
+      raidPanel() +
       "<small>高于地图等级 10 级起经验逐步减少，高出 16 级后停止获得经验。挑战失败会返回草坡。</small>" +
       zones
         .map((z, k) =>
@@ -1474,10 +1608,10 @@ function panel(i) {
                 "</small>",
               btn("掉落", "bookZone=" + k + ";panel(4)", true) +
                 btn(
-                  s.zone === k ? "当前" : "前往",
+                  s.zone === k ? (boss ? "回地图" : "当前") : "前往",
                   "travel(" + k + ")",
                   false,
-                  s.level < levels[k] || s.zone === k,
+                  s.level < levels[k] || (s.zone === k && !boss),
                 ),
             ),
           ),
@@ -1555,7 +1689,7 @@ function panel(i) {
         ) +
           "<small>下次同名装备入包时按单件评分保留前 " +
           s.keepCount +
-          " 件。通用装备取三系最高分。锁定、强化过的装备和首领装备不参与淘汰，也不占名额。</small>",
+          " 件。通用装备取三系最高分。锁定、强化、升阶、单次挑战和首通的首领装备受保护。连战重复掉落按同名保留。</small>",
       ) +
       card(
         "自动分解低于以下品质的掉落<br>" +
@@ -1573,7 +1707,7 @@ function panel(i) {
       ) +
       card(
         btn(s.hat ? "隐藏帽子" : "显示帽子", "s.hat=!s.hat;panel(5)", true) +
-          "<br>本机自动保存 · 离线最多 8 小时<br><small>清除本站数据将删除进度。切换地图或重新进入游戏会结束首领挑战。</small>",
+          "<br>本机自动保存 · 离线最多 8 小时<br><small>清除本站数据将删除进度。重新进入后继续连战，换图或撤退停止。</small>",
       );
   if (i === 6 || i === 7) {
     let p = d.p,
@@ -1584,7 +1718,7 @@ function panel(i) {
         "　未强化 " +
         itemScore(unenhanced(o)) +
         " 分" +
-        (o.bonus ? " · 当前 " + itemScore(o) + " 分" : "") +
+        (o.bonus || o.rank ? " · 当前 " + itemScore(o) + " 分" : "") +
         "<br>" +
         desc(o) +
         "<br>来源　" +
@@ -1617,7 +1751,7 @@ function panel(i) {
           ? offhandReason() + "<br>"
           : "") +
         btn(e ? "卸下" : "装备", "equip()", false, !canWear(o)) +
-        btn("强化", "panel(7)") +
+        btn(s.level === 60 ? "强化 / 升阶" : "强化", "panel(7)") +
         btn(
           o.lock ? "解锁" : "锁定",
           "selected.lock=!selected.lock;panel(6)",
@@ -1632,6 +1766,7 @@ function panel(i) {
             : btn("返回", "panel(" + (e ? 10 : 1) + ")", true));
     else
       t +=
+        ascentPanel(o) +
         rates
           .map((_, k) => {
             let j = k + group(p);
@@ -1815,7 +1950,13 @@ function draw(t) {
         target.freeze > round ? "#7feaff" : "#ff6565",
       );
     }
-    if (big || target.elite) label(big ? "BOSS" : "精英", x, h - 3, gold);
+    if (big || target.elite)
+      label(
+        big ? (s.raid >= 0 ? "BOSS ×" + raidKills : "BOSS") : "精英",
+        x,
+        h - 3,
+        gold,
+      );
     else if (target.mark > round) label("◆", x, h - 2, gold);
   }
   const hx = stance.x,
@@ -1893,11 +2034,15 @@ function resume(seconds) {
   if ($("decision").open) $("decision").close("cancel");
   let n = s.kills,
     g = s.gold,
-    l = s.level;
+    l = s.level,
+    dust = s.dust,
+    raiding = s.raid >= 0;
+  raidKills = 0;
+  raidStop = "";
   damageStacks.length = 0;
   offline = true;
   drops = sold = 0;
-  spawn();
+  spawn(raiding);
   // Replay each second on its own clock so cooldowns also advance offline.
   const end = Date.now();
   for (let left = Math.min(28800, seconds) - 1; left >= 0; left--) {
@@ -1909,7 +2054,15 @@ function resume(seconds) {
   report =
     "离线 " +
     Math.min(28800, seconds) +
-    " 秒 · 击败 " +
+    " 秒" +
+    (raiding
+      ? " · 首领 " +
+        raidKills +
+        " 次 · 星砂 +" +
+        fmt(s.dust - dust) +
+        (raidStop ? "<br>" + raidStop : "")
+      : "") +
+    " · 击败 " +
     (s.kills - n) +
     " 只<br>金币净增 " +
     fmt(s.gold - g) +
@@ -1924,8 +2077,8 @@ function resume(seconds) {
 }
 scenery();
 
-spawn();
-log("抵达　风铃草坡");
+spawn(s.raid >= 0);
+log("抵达　" + zones[s.zone]);
 log((s.auto ? "全自动" : "半自动") + " · 击败芽团收集装备");
 resume(Math.floor((Date.now() - s.time) / 1000));
 hud();
