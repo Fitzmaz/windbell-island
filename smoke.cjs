@@ -57,26 +57,34 @@ async function run() {
         resume(28800);
         return [
           s.level,
-          s.bag.length,
+          s.bag.length > 37 && s.bag.length <= 1 + 12 * 62,
           Object.values(player.wear)[0].plus,
           currentBuild().points[0],
           s.won[0],
         ];
       }),
-      [17, 37, 1, 1, 0],
+      [17, true, 1, 1, 0],
     );
+    const firstBagSize = await p.evaluate(() => s.bag.length);
     await p.reload();
-    assert.deepEqual(await p.evaluate(() => [s.level, s.bag.length]), [17, 37]);
+    assert.deepEqual(await p.evaluate(() => [s.level, s.bag.length]), [
+      17,
+      firstBagSize,
+    ]);
     assert.deepEqual(
-      await p.evaluate(() => {
+      await p.evaluate((firstBagSize) => {
         for (let i = 1; i < 6; i++) {
           travel(i);
           for (let slot = 0; slot < cd.length; slot++) cd[slot] -= 28800000;
           resume(28800);
         }
-        return [s.level, s.zone, s.bag.length];
-      }),
-      [60, 5, 249],
+        return [
+          s.level,
+          s.zone,
+          s.bag.length > firstBagSize && s.bag.length < 6 + 81 * 62,
+        ];
+      }, firstBagSize),
+      [60, 5, true],
     );
     // Import a pre-update save with a full bag and an advanced warrior.
     await p.evaluate(() => {
@@ -163,9 +171,11 @@ async function run() {
       await p.screenshot({ path: process.env.VIEW_PREVIEW });
     await p.locator('[data-part="0"]').click();
     await click("详情");
-    await click("强化 / 升阶");
+    assert.doesNotMatch(await p.locator("#sheet").innerText(), /升阶/);
+    await click("强化");
     const forgeText = await p.locator("#sheet").innerText();
     assert.deepEqual(forgeText.match(/\d+%/g), ["100%", "70%", "15%"]);
+    assert.doesNotMatch(forgeText, /升阶/);
     assert.match(forgeText, /Lv\.1 /);
     const kills = await p.evaluate(() => s.kills);
     await p.waitForFunction((n) => s.kills > n, kills);
@@ -179,7 +189,7 @@ async function run() {
       ]),
       [0, 1, 0, 1],
     );
-    await click("返回");
+    await click("返回详情");
     await click("返回");
     await click("‹ 返回角色列表");
     await member(1, "切换出战");
@@ -365,7 +375,11 @@ async function run() {
     await click("分解灰白 (2)");
     assert.equal(await p.locator("#sheet .card").count(), 2);
     await click("重置筛选");
-    assert.equal(await p.locator("#sheet .card").count(), 109);
+    assert.equal(await p.locator("#sheet .card").count(), 60);
+    await click("下一页");
+    assert.equal(await p.locator("#sheet .card").count(), 49);
+    await click("查看");
+    assert.equal(await p.evaluate(() => selected === displayedBag[60]), true);
     await click("✕");
     await click("图鉴");
     await p.locator("#sheet").getByText("›", { exact: true }).click();
@@ -428,8 +442,121 @@ async function run() {
     await click("锁定");
     await click("返回对比");
     assert.equal(await p.evaluate(() => candidates(0)[0].item.lock), true);
-    await click("按当前收益排序");
+    await click("全部 · 按当前收益");
     assert.equal(await p.evaluate(() => candidates(0)[0].item.base), 9);
+    const loopChecks = await p.evaluate(() => {
+      const errors = [];
+      const check = (test, label) => {
+        if (!test) errors.push(label);
+      };
+      closePanel();
+      s.filter = 0;
+      s.keepCount = 2;
+      s.bag = [];
+      const base = (id, a, n, v = 1) => ({
+        ...make(catalog[id], 2),
+        base: n,
+        a,
+        v,
+      });
+      const spent = (o, plus = 0) => ({
+        ...o,
+        used: limit(def(o).p),
+        plus,
+        bonus: plus,
+      });
+      const wand = 2;
+      const ring = catalog.find((d) => d.p === 8 && !d.set).id;
+      for (const n of [70, 75, 80, 85]) storeGear(base(wand, 0, n));
+      for (const n of [4, 1, 3]) storeGear(base(wand, 5, n));
+      check(
+        s.bag.filter((o) => o.a === 0).length === 2 &&
+          s.bag.some((o) => o.a === 5 && o.base === 4),
+        "寻宝保底",
+      );
+      const treasure = base(wand, 5, 2, 7);
+      storeGear(treasure);
+      storeGear(base(wand, 5, 10, 1));
+      check(s.bag.includes(treasure), "低基础高寻宝保留");
+      for (const n of [6, 1, 7, 2, 8]) storeGear(base(ring, 5, n));
+      check(
+        s.bag
+          .filter((o) => o.id === ring)
+          .map((o) => o.base)
+          .join() === "6,7,8",
+        "通用三件",
+      );
+      const locked = { ...spent(base(wand, 5, 1)), lock: true },
+        partial = { ...base(wand, 5, 1), used: 1 },
+        perfect = spent(base(wand, 5, 1), 7);
+      for (const item of [locked, partial, perfect]) storeGear(item);
+      check(
+        [locked, partial, perfect].every((o) => s.bag.includes(o)),
+        "锁定、强化中和完美成品保护",
+      );
+      const good = spent(base(wand, 5, 3), 5),
+        bad = spent(base(wand, 5, 3));
+      storeGear(good);
+      check(s.bag.includes(good) && !storeGear(bad), "失败品按实际收益清理");
+      const previous = s.bag.length;
+      selected = { ...base(wand, 5, 1), used: 6 };
+      s.bag.push(selected);
+      panel(7);
+      const original = Math.random;
+      s.scroll[2] = 1;
+      try {
+        Math.random = () => 0.99;
+        forge(2);
+      } finally {
+        Math.random = original;
+      }
+      const inspected = selected;
+      storeGear(base(wand, 5, 1));
+      check(
+        s.bag.includes(inspected) && !rollsLeft(inspected),
+        "最后失败仍能查看",
+      );
+      panel(6);
+      panel(9);
+      check(
+        !s.bag.includes(inspected) && s.bag.length === previous,
+        "退出详情后分解",
+      );
+      player.wear[0] = { ...base(wand, 0, 10), used: 7, plus: 7, bonus: 30 };
+      const exhausted = spent(base(wand, 0, 16));
+      s.bag = [exhausted];
+      activePart = 0;
+      compareBy = "baseDelta";
+      panel(10);
+      check(
+        !$("sheet").querySelector('[data-part="0"]').innerText.includes("潜力"),
+        "耗尽无潜力",
+      );
+      panel(9);
+      check(
+        candidates(0).length === 0 &&
+          !$("sheet").innerText.includes("值得培养"),
+        "可强化排除耗尽",
+      );
+      compareBy = "delta";
+      panel(9);
+      check(
+        candidates(0)[0].item === exhausted &&
+          !$("sheet").innerText.includes("值得培养"),
+        "全部可穿戴",
+      );
+      s.bag = [spent(base(wand, 0, 45), 3)];
+      compareBy = "baseDelta";
+      panel(10);
+      check(
+        $("sheet")
+          .querySelector('[data-part="0"]')
+          .innerText.includes("现在换"),
+        "耗尽成品可直接推荐穿戴",
+      );
+      return errors;
+    });
+    assert.deepEqual(loopChecks, []);
     await p.evaluate(() => localStorage.clear());
     await p.goto(pathToFileURL(__dirname + "/windbell.html").href);
     const mode = p.locator("#belt .auto");
@@ -1219,7 +1346,7 @@ async function run() {
     );
     assert.deepEqual(errors, []);
     console.log(
-      "通过：风铃塔随机平台、十层起点、自动波次首领、槽位升阶与迁移、连击评分、折返风矢双向穿透和击杀去重、双星结界和星核脉冲、连射伤害逐行上叠、群攻数字固定、攻击前后摇与手动排队、伙伴扑击、行走、跳跃、突进、角色增删、同职业切换、共享背包、装备、强化、技能、首领、离线收益、存档、等级上限、职业配装、武器互斥、整套评分、后台强化、卷轴迁移、背包保留数量、评分淘汰、筛选、职业图鉴、制作返回、双重评分、自动战斗、冷却动画、存档导入导出、错误文件保护、六分支技能、长按加点、洗点和前置校验",
+      "通过：词条保底、失败品择优、背包分页、可强化候选、风铃塔随机平台、十层起点、自动波次首领、槽位升阶与迁移、连击评分、折返风矢双向穿透和击杀去重、双星结界和星核脉冲、连射伤害逐行上叠、群攻数字固定、攻击前后摇与手动排队、伙伴扑击、行走、跳跃、突进、角色增删、同职业切换、共享背包、装备、强化、技能、首领、离线收益、存档、等级上限、职业配装、武器互斥、整套评分、后台强化、卷轴迁移、背包保留数量、评分淘汰、筛选、职业图鉴、制作返回、双重评分、自动战斗、冷却动画、存档导入导出、错误文件保护、六分支技能、长按加点、洗点和前置校验",
     );
   } finally {
     await browser.close();
