@@ -798,6 +798,7 @@ const titles = [
   "装备",
   "新增角色",
   "职业遗物",
+  "挂机统计",
 ];
 $("nav").innerHTML = [
   ["role", 0],
@@ -869,7 +870,7 @@ belt.innerHTML =
     .join("") +
   '<button class="auto" onclick="toggleAuto()">' +
   icons.auto +
-  '<span></span></button><button class="action boss" onclick="panel(3)"></button>';
+  '<span></span></button><button class="action statsButton" onclick="panel(13)"><span aria-hidden="true"></span>统计</button>';
 const skillButtons = Array.from(belt.querySelectorAll(".skill"));
 function paintCooldowns(now) {
   skillButtons.forEach((button, i) => {
@@ -914,8 +915,8 @@ function hud() {
     s.raid > 0
       ? "风铃塔 " + s.raid + " 层 · " + Math.max(0, towerTime - round) + "s ›"
       : "<b>" +
-        (s.zone + 1) +
-        "-1</b> " +
+        mapCode() +
+        "</b> " +
         zones[s.zone] +
         (s.level === 60
           ? " · " + worlds[s.world] + " ›"
@@ -942,12 +943,6 @@ function hud() {
   });
   belt.classList.toggle("automatic", s.auto);
   belt.querySelector(".auto span").textContent = s.auto ? "全自动" : "半自动";
-  belt.querySelector(".boss").textContent =
-    s.raid > 0
-      ? floorKind(s.raid) + " ×" + enemies.length
-      : boss
-        ? "首领战"
-        : "第 " + s.wave + "/" + mapWaves + " 波";
   paintCooldowns(Date.now());
   c = $("portrait").getContext("2d");
   c.clearRect(0, 0, 30, 30);
@@ -1618,6 +1613,7 @@ function panel(i) {
         )
         .join("");
   if (i === 12) t = relicPanel();
+  if (i === 13) t = statisticsPanel();
   if (i === 10) {
     const shown = statsFor(w, viewed);
     t = card(
@@ -1722,7 +1718,13 @@ function panel(i) {
       (bw && bookFocus >= 0
         ? card(
             row(
-              "<b>" + zones[bookFocus] + " · " + focuses[bookFocus] + "</b>",
+              "<b>" +
+                mapCode(bookFocus, bw) +
+                " " +
+                zones[bookFocus] +
+                " · " +
+                focuses[bookFocus] +
+                "</b>",
               btn(
                 "前往挂机",
                 "travel(" + bookFocus + "," + bw + ")",
@@ -2215,7 +2217,7 @@ window.addEventListener("pagehide", () => {
 });
 function battleRunning() {
   if (s.raid > 0) return page === -1;
-  return [-1, 0, 1, 2, 4, 6, 7, 9, 10, 11].includes(page);
+  return [-1, 0, 1, 2, 4, 6, 7, 9, 10, 11, 13].includes(page);
 }
 setInterval(() => {
   if (!document.hidden && Date.now() - last >= 990) {
@@ -2223,6 +2225,10 @@ setInterval(() => {
     if (battleRunning()) {
       const previousLevel = s.level;
       tick();
+      if (page === 13) {
+        $("statSeconds").textContent = fmt(efficiency.seconds);
+        $("liveStats").innerHTML = statisticsBody();
+      }
       if ([0, 2, 10].includes(page) && previousLevel !== s.level) panel(page);
       else {
         hud();

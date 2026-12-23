@@ -321,22 +321,134 @@ function foliage(x, y, size, p) {
   for (let i = 0; i < 25; i++)
     r(x + rand(size * 2) - size, y - rand(14), 3, 2, p[3]);
 }
+// Zone landmarks are baked into the background, not drawn per animation frame.
+function fieldBackdrop() {
+  const y = ground;
+  if (s.zone === 0) {
+    for (const x of [23, 217]) {
+      r(x - 2, y - 85, 4, 85, "#744636");
+      for (const h of [75, 90, 105])
+        foliage(x, y - h, 22, ["#10584c", "#2f813f", "#63b734", "#d2eb50"]);
+    }
+  } else if (s.zone === 1) {
+    for (let x = 0; x < 240; x += 12) r(x, y - 22, 3, 22, "#743936");
+    for (const h of [13, 23]) r(0, y - h, 240, 3, "#ffbd72");
+    for (const x of [12, 225]) {
+      r(x, y - 92, 5, 90, "#773736");
+      r(x - 9, y - 93, 23, 4, "#4e273c");
+      for (const k of [-5, 10]) {
+        r(x + k, y - 89, 1, 9, ink);
+        oval(x + k, y - 73, 5, 8, "#c93138");
+        r(x + k - 2, y - 78, 4, 10, "#ffcb57");
+      }
+    }
+  } else if (s.zone === 2) {
+    for (const x of [5, 73, 161, 225]) {
+      const h = 40 + rand(50);
+      for (let j = 0; j < h; j++) {
+        const w = Math.min(11, Math.floor(j / 2));
+        r(x - w, y - h + j, w, 1, "#6539aa");
+        r(x, y - h + j, w, 1, "#bd8aff");
+        r(x + w, y - h + j, 1, 1, "#f3dbff");
+      }
+    }
+  } else if (s.zone === 3) {
+    for (const sign of [-1, 1]) {
+      const x = 120 + sign * 106;
+      r(x, y - 99, 4, 100, "#593531");
+      for (let j = 0; j < 30; j++) {
+        const width = 32 - j;
+        r(
+          sign < 0 ? x + 4 : x - width,
+          y - 95 + j,
+          width,
+          1,
+          j < 3 ? "#ffe175" : "#ab273a",
+        );
+      }
+      for (let k = 0; k < 3; k++)
+        line(
+          x - sign * (8 + k * 6),
+          y - 48,
+          x - sign * (15 + k * 6),
+          y - 42,
+          2,
+          "#ffe5a6",
+        );
+      for (let k = 0; k < 3; k++)
+        line(
+          x - sign * (15 + k * 6),
+          y - 42,
+          x - sign * (8 + k * 6),
+          y - 36,
+          2,
+          "#ffe5a6",
+        );
+    }
+  } else if (s.zone === 4) {
+    for (let x = 0; x < 240; x += 20) {
+      const h = 45 + rand(68);
+      r(x, y - h, 16, h, "#3c71a4");
+      r(x, y - h, 5, h, "#619ccd");
+      r(x, y - h, 16, 5, "#bef5ff");
+    }
+  } else {
+    for (const [size, color] of [
+      [62, "#66213c"],
+      [56, "#e3514a"],
+      [51, "#451733"],
+      [45, "#ff9557"],
+      [39, "#260f30"],
+    ])
+      oval(120, y - 48, size, size, color);
+    for (const x of [43, 186]) {
+      r(x, y - 103, 12, 104, "#52213d");
+      r(x, y - 100, 3, 99, "#ab4656");
+      for (const h of [99, 87, 28]) r(x - 3, y - h, 18, 4, "#fd9847");
+      oval(x + 6, y - 111, 6, 12, "#ef4425");
+      oval(x + 6, y - 107, 3, 7, "#ffda65");
+    }
+  }
+}
+function fieldTrim() {
+  for (const [x, width, y] of ledges) {
+    if (s.zone === 0) continue;
+    const [edge, face] = [
+      null,
+      ["#ffce84", "#975033"],
+      ["#e7bafa", "#803dd7"],
+      ["#f3d77e", "#9c7446"],
+      ["#edfdff", "#77c6ec"],
+      ["#ff894f", "#502039"],
+    ][s.zone];
+    r(x, y - 3, width, 12, face);
+    r(x, y - 3, width, 3, edge);
+    for (let j = 0; j < width; j += 14) {
+      r(x + j, y, 1, 9, ink);
+      if (s.zone === 4 || s.zone === 2) {
+        for (let k = 0; k < 5; k++)
+          r(x + j + k, y + 9, 1, rand(7) + 8 - Math.abs(2 - k) * 3, face);
+      }
+    }
+  }
+}
 function scenery() {
   H = Math.round((world.clientHeight / world.clientWidth) * 240);
   ground = H - 142;
-  ledges = [
-    [0, 240, ground],
-    [0, bounds[1][1] + 10, ground - heightOf[1]],
-    [bounds[2][0] - 10, 250 - bounds[2][0], ground - heightOf[2]],
-  ];
+  ledges = bounds.map(([lo, hi], i) => [
+    lo - 10,
+    hi - lo + 20,
+    ground - heightOf[i],
+  ]);
   bg.width = world.width = 240;
   bg.height = world.height = H;
   c = bg.getContext("2d");
   seed = 92;
   let sky = c.createLinearGradient(0, 0, 0, ground);
-  sky.addColorStop(0, "#3299ec");
-  sky.addColorStop(0.54, "#94e5fc");
-  sky.addColorStop(1, "#fff0be");
+  const palette = field?.sky ?? ["#3299ec", "#94e5fc", "#fff0be"];
+  sky.addColorStop(0, palette[0]);
+  sky.addColorStop(0.54, palette[1]);
+  sky.addColorStop(1, palette[2]);
   r(0, 0, 240, H, sky);
   for (let [x, y] of [
     [5, 96],
@@ -454,6 +566,7 @@ function scenery() {
     for (let i = 0; i < 7; i++)
       foliage(x - sign * rand(35), ground - 115 - rand(47), 18, greens);
   }
+  if (field) fieldBackdrop();
   for (let [x, w, y] of ledges) {
     let h = x || w < 240 ? 17 : 150;
     for (let j = 0; j < w; j += 16)
@@ -486,22 +599,24 @@ function scenery() {
       }
     }
   }
-  for (let [x, y] of [
-    [bounds[1][1] - 6, ledges[1][2]],
-    [bounds[2][0] + 12, ledges[2][2]],
-  ]) {
+  for (const [left, width, y] of ledges.slice(1)) {
+    if (field === fieldMaps[2]) continue;
+    const x = left === 0 ? width - 16 : left + 22;
     for (let j = y + 5; j < ground; j += 6) r(x - 1, j, 11, 2, "#945232");
     for (let i of [0, 7]) {
       r(x + i - 1, y + 3, 3, ground - y - 4, "#593632");
       r(x + i, y + 3, 1, ground - y - 4, "#e7ad68");
     }
   }
+  if (field) fieldTrim();
   for (let [x, y] of [
     [22, ground],
-    [212, ledges[2][2]],
-    [16, ledges[1][2]],
     [205, ground],
+    ...ledges
+      .slice(1)
+      .map(([left, width, y]) => [left + (left ? width - 18 : 16), y]),
   ]) {
+    if (field && s.zone !== 0) continue;
     r(x - 2, y - 10, 5, 8, cream);
     oval(x, y - 11, 6, 4, "#ac3930");
     oval(x, y - 12, 5, 3, "#fd6140");

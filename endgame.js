@@ -233,66 +233,98 @@ function bookWorld(w) {
   bookZone = w ? 5 + w : s.zone;
   panel(4);
 }
+const mapCode = (zone = s.zone, w = s.world) => zone + 1 + "-" + (w + 1);
+function statisticsPanel() {
+  return (
+    row(
+      "<b>" +
+        mapCode() +
+        " " +
+        zones[s.zone] +
+        " · " +
+        worlds[s.world] +
+        "</b><br><small>战斗时长 <span id='statSeconds'>" +
+        fmt(efficiency.seconds) +
+        "</span> 秒</small>",
+      btn("重置统计", "resetEfficiency();panel(13)", true),
+    ) +
+    '<div id="liveStats">' +
+    statisticsBody() +
+    "</div>"
+  );
+}
+function statisticsBody() {
+  const e = efficiency;
+  const hourly = (n) =>
+    e.seconds ? fmt(Math.round((n * 3600) / e.seconds)) : "—";
+  const metric = (name, value) =>
+    "<div><small>" + name + "</small><b>" + value + "</b></div>";
+  return (
+    (s.raid > 0 ? "<small>爬塔已暂停，以下仅统计野外战斗。</small>" : "") +
+    '<div class="metrics">' +
+    metric("每小时击杀", hourly(e.kills)) +
+    metric(
+      (s.world ? focuses[s.zone] : "装备") + " / 小时",
+      hourly(s.world ? e.target : e.gear),
+    ) +
+    "</div>" +
+    card(
+      row("击败怪物", fmt(e.kills)) +
+        row("首领击败", fmt(e.bosses)) +
+        row(
+          "平均首领用时",
+          e.bosses ? (e.bossTime / e.bosses).toFixed(1) + " 秒" : "—",
+        ),
+    ) +
+    card(
+      row("装备掉落", fmt(e.gear)) +
+        row("获得卷轴", fmt(e.scrolls)) +
+        row("使用药水", fmt(e.potions)) +
+        row("战败", fmt(e.deaths)),
+    ) +
+    "<small>按战斗时间估算，掉落按自动分解前计算。换图、切换角色或离线结算后重新统计。</small>" +
+    (s.legacyTower
+      ? card(
+          "旧塔纪念 · 通关 " +
+            s.legacyTower.best +
+            " 层，星砂 " +
+            fmt(s.legacyTower.dust) +
+            "。旧升阶加成已退役。",
+        )
+      : "")
+  );
+}
 function raidPanel() {
   const w = s.world,
     n = checkpoint();
-  let text = card(
-    row(
-      "<b>" + worlds[w] + " · " + zones[s.zone] + "</b>",
-      btn("重置统计", "resetEfficiency();panel(3)", true),
-    ) +
-      "<small>" +
-      efficiencyText() +
-      "<br>每 " +
-      mapWaves +
-      " 波出现首领，换图重计。离线最多 8 小时。</small>",
-  );
-  if (s.level < 60) return text + card("Lv.60 开启困难世界与职业遗物");
-  text = worldTabs(w, "changeWorld") + text;
-  if (!w)
-    return (
-      text +
-      card(
-        "困难世界已开放，点击上方「困难」开始刷取 Lv.60 装备。" +
-          (s.legacyTower
-            ? "<br>旧塔纪念 · 通关 " +
-              s.legacyTower.best +
-              " 层，星砂 " +
-              fmt(s.legacyTower.dust) +
-              "。原升阶加成已退役。"
-            : ""),
-      )
-    );
-  const nLabel = s.raid > 0 ? s.raid : n;
+  if (s.level < 60) return "";
+  const tabs = worldTabs(w, "changeWorld");
+  if (!w) return tabs;
   return (
-    text +
+    tabs +
     card(
       row(
-        "<b>" + worlds[w] + "风铃塔 · " + s.towers[w] + "/10</b>",
+        "<b>" +
+          worlds[w] +
+          "风铃塔 · " +
+          s.towers[w] +
+          "/10</b><br><small>" +
+          (n <= 10
+            ? floorKind(n) +
+              " · " +
+              towerTime +
+              " 秒" +
+              (n === 10 ? " · 生命 " + fmt(towerHp(10)) : "")
+            : "已通关") +
+          "</small>",
         s.raid > 0
           ? btn("退出爬塔", "leaveTower('已退出爬塔');closePanel()", true)
           : n <= 10
             ? btn("挑战第 " + n + " 层", "startTower()")
             : w === 1
               ? btn("前往噩梦", "changeWorld(2)")
-              : "已通关",
-      ) +
-        (n <= 10
-          ? "<small>第 " +
-            nLabel +
-            " 层 · " +
-            floorKind(nLabel) +
-            " · " +
-            towerTime +
-            " 秒" +
-            (nLabel === 10 ? " · 生命 " + fmt(towerHp(10)) : "") +
-            "<br>仅在线，自动下一层。失败从当前层重试，每层只领奖一次。<br>"
-          : "<small>") +
-        "1～9 层奖励卷轴和碎片，6～9 层额外获得极品装备。" +
-        (w === 1
-          ? "第 5 层推进遗物收集，通关开启噩梦世界。"
-          : "通关获得噩梦首领战利品。") +
-        "</small>",
+              : "",
+      ),
     )
   );
 }
@@ -332,26 +364,20 @@ function advanceHunt(boss) {
 function mapPanel() {
   return (
     raidPanel() +
-    (!s.world
-      ? "<small>高于地图等级 10 级起经验递减，高出 16 级停止获得经验。</small>"
-      : "<small>六区同级，地图决定主要掉落。图鉴可用本世界碎片制作装备。</small>") +
     zones
       .map((z, k) =>
         card(
           row(
             "<b>" +
-              (s.world ? k + 1 + "-1" : "Lv." + levels[k]) +
+              mapCode(k) +
               " " +
               z +
               "</b><br><small>" +
               (s.world
-                ? focuses[k] +
-                  " · 首领 " +
-                  s.bosses[6 * (s.world - 1) + k] +
-                  " 次"
-                : s.won.includes(k)
-                  ? "首领已击败"
-                  : "首领未击败") +
+                ? fieldMaps[k].style + " · " + focuses[k]
+                : "Lv." +
+                  levels[k] +
+                  (s.won.includes(k) ? " · 首领已击败" : "")) +
               "</small>",
             btn("掉落", "showDrops(" + k + ")", true) +
               btn(

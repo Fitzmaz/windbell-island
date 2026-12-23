@@ -136,6 +136,17 @@ async function run() {
       p.locator(".member").nth(n).getByText(label, { exact: true }).click();
     assert.equal(await p.locator(".member .branchTabs").count(), 0);
     await member(1, "技能");
+    assert.equal(
+      await p.locator("h3 .backList").evaluate((el) => {
+        const style = getComputedStyle(el);
+        return (
+          style.borderStyle === "solid" &&
+          style.backgroundImage !== "none" &&
+          el.closest("h3").scrollWidth <= el.closest("h3").clientWidth
+        );
+      }),
+      true,
+    );
     await click("元素术士");
     await click("保存");
     await click("‹ 返回角色列表");
@@ -1223,15 +1234,89 @@ async function run() {
     p.setDefaultTimeout(5000);
     await p.goto(pathToFileURL(__dirname + "/windbell-max.html").href);
     await p.locator("#place").click();
+    assert.doesNotMatch(
+      await p.locator("#sheet").innerText(),
+      /统计|每小时|击败怪物/,
+    );
     await click("困难");
+    assert.match(await p.locator("#sheet").innerText(), /2-2 落霞林地/);
+    assert.doesNotMatch(
+      await p.locator("#sheet").innerText(),
+      /重置统计|每小时/,
+    );
     assert.equal(
       await p.getByText("噩梦 🔒", { exact: true }).isDisabled(),
       true,
     );
     await p.getByText("掉落", { exact: true }).nth(1).click();
-    assert.match(await p.locator("#sheet").innerText(), /高概率 [◇✓] Lv[.]60 星辉重剑/);
+    assert.match(
+      await p.locator("#sheet").innerText(),
+      /高概率 [◇✓] Lv[.]60 星辉重剑/,
+    );
     await click("前往挂机");
     assert.deepEqual(await p.evaluate(() => [s.zone, s.world]), [1, 1]);
+    await p.setViewportSize({ width: 320, height: 640 });
+    await p.evaluate(
+      () =>
+        new Promise((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(resolve)),
+        ),
+    );
+    assert.equal(
+      await p.evaluate(() => {
+        const el = $("place"),
+          rect = el.getBoundingClientRect();
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        return (
+          el.textContent.includes("2-2 落霞林地 · 困难") &&
+          range.getBoundingClientRect().height < rect.height &&
+          el.scrollWidth <= el.clientWidth &&
+          rect.right <= el.nextElementSibling.getBoundingClientRect().left
+        );
+      }),
+      true,
+    );
+    await click("统计");
+    await p.waitForFunction(() => efficiency.seconds >= 1);
+    assert.match(await p.locator("#liveStats").innerText(), /每小时击杀/);
+    await click("重置统计");
+    assert.equal(await p.evaluate(() => efficiency.kills), 0);
+    await click("✕");
+    const fields = await p.evaluate(() => {
+      const results = [];
+      for (let k = 0; k < 6; k++) {
+        travel(k);
+        const left = enemies[0].x;
+        if (k === 3) advanceCombat(300, Date.now());
+        results.push([
+          ledges.length,
+          enemies.length,
+          enemies.filter((m) => m.elite).length,
+          enemies[0].x > left,
+        ]);
+        if (
+          !enemies.every(
+            (m) =>
+              m.x >= bounds[m.lane][0] &&
+              m.x <= bounds[m.lane][1] &&
+              ledges[m.lane][2] === ground - heightOf[m.lane],
+          )
+        )
+          throw new Error("平台坐标不匹配");
+      }
+      travel(1);
+      return results;
+    });
+    assert.deepEqual(fields, [
+      [2, 15, 0, false],
+      [1, 12, 0, false],
+      [4, 11, 0, false],
+      [1, 8, 0, true],
+      [2, 7, 3, false],
+      [1, 3, 1, false],
+    ]);
+    await p.setViewportSize({ width: 390, height: 844 });
     await p.locator("#place").click();
     await p.getByText("前往", { exact: true }).last().click();
     await p.locator("#place").click();
@@ -1301,6 +1386,7 @@ async function run() {
       check(s.raid < 0 && s.towers[1] === 10 && worldOpen(2), "噩梦解锁");
       const oldOre = s.ore;
       travel(1, 2);
+      check($("place").textContent.includes("2-3 落霞林地"), "噩梦编号");
       cd.fill(0);
       resume(900);
       closePanel();
@@ -1454,7 +1540,7 @@ async function run() {
     });
     assert.deepEqual(errors, []);
     console.log(
-      "通过：词条保底、失败品择优、背包分页、可强化候选、世界切换、双词条、定向掉落、效率统计、十二遗物、进阶塔、自动波次首领、旧档迁移、连击评分、折返风矢双向穿透和击杀去重、双星结界和星核脉冲、连射伤害逐行上叠、群攻数字固定、攻击前后摇与手动排队、伙伴扑击、行走、跳跃、突进、角色增删、同职业切换、共享背包、装备、强化、技能、首领、离线收益、存档、等级上限、职业配装、武器互斥、整套评分、后台强化、卷轴迁移、背包保留数量、评分淘汰、筛选、职业图鉴、制作返回、双重评分、自动战斗、冷却动画、存档导入导出、错误文件保护、六分支技能、长按加点、洗点和前置校验",
+      "通过：窄屏地图标题、独立统计、高难度六区布局、词条保底、失败品择优、背包分页、可强化候选、世界切换、双词条、定向掉落、效率统计、十二遗物、进阶塔、自动波次首领、旧档迁移、连击评分、折返风矢双向穿透和击杀去重、双星结界和星核脉冲、连射伤害逐行上叠、群攻数字固定、攻击前后摇与手动排队、伙伴扑击、行走、跳跃、突进、角色增删、同职业切换、共享背包、装备、强化、技能、首领、离线收益、存档、等级上限、职业配装、武器互斥、整套评分、后台强化、卷轴迁移、背包保留数量、评分淘汰、筛选、职业图鉴、制作返回、双重评分、自动战斗、冷却动画、存档导入导出、错误文件保护、六分支技能、长按加点、洗点和前置校验",
     );
   } finally {
     await browser.close();

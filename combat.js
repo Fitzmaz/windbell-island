@@ -79,23 +79,96 @@ const bounds = [
   [10, 86],
   [151, 230],
 ];
-let randomTerrain = false;
+// Each platform stores the walkable interval and height above the ground.
+// These same coordinates drive artwork, targeting, jumping and offline fights.
+const fieldMaps = [
+  {
+    style: "双层密集",
+    sky: ["#2784ba", "#8beea0", "#fffabc"],
+    platforms: [[59, 181, 43]],
+    pack: [
+      [59, 76, 93, 110, 127, 144, 161, 178],
+      [65, 83, 101, 119, 137, 155, 173],
+    ],
+  },
+  {
+    style: "长廊穿透",
+    sky: ["#88548d", "#ff996c", "#ffe298"],
+    platforms: [],
+    pack: [Array.from({ length: 12 }, (_, i) => 17 + i * 19)],
+  },
+  {
+    style: "三岛跳跃",
+    sky: ["#483288", "#aa89ff", "#ffcfff"],
+    platforms: [
+      [10, 58, 50],
+      [94, 146, 99],
+      [182, 230, 50],
+    ],
+    pack: [
+      [96, 144],
+      [12, 34, 56],
+      [97, 120, 143],
+      [184, 206, 228],
+    ],
+  },
+  {
+    style: "两翼夹攻",
+    sky: ["#1c7169", "#8ed69c", "#ffe19a"],
+    platforms: [],
+    pack: [[12, 32, 52, 72, 168, 188, 208, 228]],
+  },
+  {
+    style: "精英高台",
+    sky: ["#2355a0", "#71cbed", "#effaff"],
+    platforms: [[24, 216, 71]],
+    pack: [
+      [40, 80, 160, 200],
+      [47, 120, 193],
+    ],
+  },
+  {
+    style: "三卫守门",
+    sky: ["#42153e", "#c23e5f", "#ff9e71"],
+    platforms: [],
+    pack: [[65, 120, 175]],
+  },
+];
+let randomTerrain = false,
+  field = null;
 function terrain(randomize) {
-  if (!randomize && !randomTerrain) return;
+  const next = s.world && s.raid < 0 ? fieldMaps[s.zone] : null;
+  if (!randomize && !randomTerrain && next === field) return;
+  field = next;
   randomTerrain = randomize;
-  // Leave enough room for two platforms, within a single jump of each other.
-  const left = randomize ? 78 + pick(39) : 96;
-  const right = randomize ? left + 24 + pick(24) : 141;
-  bounds[1][1] = left - 10;
-  bounds[2][0] = right + 10;
-  const low = 43 + pick(10),
-    high = 72 + pick(14);
-  [heightOf[1], heightOf[2]] = randomize
-    ? pick(2)
-      ? [low, high]
-      : [high, low]
-    : [49, 78];
+  let platforms = field?.platforms ?? [
+    [10, 86, 49],
+    [151, 230, 78],
+  ];
+  if (randomize) {
+    const left = 78 + pick(39),
+      right = left + 24 + pick(24);
+    const low = 43 + pick(10),
+      high = 72 + pick(14),
+      flip = pick(2);
+    platforms = [
+      [10, left - 10, flip ? low : high],
+      [right + 10, 230, flip ? high : low],
+    ];
+  }
+  bounds.length = heightOf.length = 1;
+  for (const [left, right, height] of platforms) {
+    bounds.push([left, right]);
+    heightOf.push(height);
+  }
+  damageStacks.length = 0;
   scenery();
+}
+function fieldElite(point, i) {
+  if (s.raid > 0) return s.raid === 5 || (s.raid > 5 && i === 0);
+  if (field === fieldMaps[4]) return point.lane === 1;
+  if (field === fieldMaps[5]) return i === 1;
+  return s.wave % 2 === 0 && i === 0;
 }
 function towerPopulation() {
   const elite = s.raid === 5;
@@ -116,33 +189,15 @@ function spawn(big = false, keepPosition = false) {
   walking = false;
   round = 0;
   const population =
-    tower && !big
-      ? towerPopulation()
-      : !s.world
-        ? populations[s.zone]
-        : [
-            populations[5],
-            [Array.from({ length: 12 }, (_, i) => 17 + i * 19), [], []],
-            populations[4],
-            populations[2],
-            populations[3],
-            populations[0],
-          ][s.zone];
+    tower && !big ? towerPopulation() : (field?.pack ?? populations[s.zone]);
+  if (field === fieldMaps[3] && !big && !stance)
+    stance = { x: 120, lane: 0, dir: -1 };
   const slots = population.flatMap((xs, lane) =>
     xs.map((x) => ({ lane, x, id: lane * 1000 + x })),
   );
   enemies = big
     ? [makeEnemy({ lane: 0, x: 160, id: -1 }, true)]
-    : slots.map((p, i) =>
-        makeEnemy(
-          p,
-          false,
-          tower
-            ? s.raid === 5 || (s.raid > 5 && i === 0)
-            : (s.wave % 2 === 0 && i === 0) ||
-                (s.world && s.zone === 4 && i === 2),
-        ),
-      );
+    : slots.map((p, i) => makeEnemy(p, false, fieldElite(p, i)));
   mob = enemies[0];
   refreshSkills();
   aim();
@@ -245,7 +300,22 @@ function advanceMotion(seconds) {
       continue;
     }
     const cross = destination.lane !== stance.lane;
-    const landing = clamp(stance.x, ...bounds[destination.lane]);
+    let landing = clamp(stance.x, ...bounds[destination.lane]);
+    // Drop to the ground first when the next island is beyond jump range.
+    if (
+      cross &&
+      stance.lane &&
+      Math.abs(landing - clamp(landing, ...bounds[stance.lane])) > 72
+    ) {
+      jump = {
+        start: stance.x,
+        x: stance.x,
+        lane: 0,
+        elapsed: 0,
+        duration: 0.42,
+      };
+      continue;
+    }
     const dx = (cross ? landing : destination.x) - stance.x;
     if (cross && Math.abs(dx) <= 72.00001) {
       const x = clamp(destination.x, stance.x - 72, stance.x + 72);
@@ -694,6 +764,19 @@ function advanceCombat(ms, now) {
         step = Math.min(step, shot.hits[0].at - shot.elapsed);
     }
     if (state.pulse) step = Math.min(step, state.pulse.left);
+    if (field === fieldMaps[3] && !boss) {
+      for (const m of enemies) {
+        if (m.freeze > round) continue;
+        const dx = stance.x - m.x;
+        const sign = Math.sign(dx);
+        let room = Math.abs(dx) - 14;
+        for (const other of enemies) {
+          const gap = sign * (other.x - m.x);
+          if (gap > 0) room = Math.min(room, gap - 16);
+        }
+        m.x += sign * Math.min(Math.max(0, room), step * 0.022);
+      }
+    }
     if (!attack || dash) advanceMotion(step / 1000);
     if (attack) attack.elapsed += step;
     ms -= step;

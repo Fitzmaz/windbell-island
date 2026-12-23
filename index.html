@@ -160,8 +160,8 @@
     .location {
       position: absolute;
       top: max(24cqw, calc(env(safe-area-inset-top) + 20cqw));
-      left: 22%;
-      width: 56%;
+      left: 17%;
+      width: 66%;
       background: #1d344de8;
       box-shadow: inset 0 0 0 1px #fce0a4;
       border-radius: 6px;
@@ -170,6 +170,12 @@
     }
     .location button {
       height: 9cqw;
+    }
+    #place {
+      flex: 1;
+      white-space: nowrap;
+      font-size: 3.4cqw;
+      letter-spacing: 0;
     }
     .arrow {
       color: #ffdb76;
@@ -276,7 +282,6 @@
     .belt:not(.automatic) .auto .icon {
       filter: grayscale(1);
     }
-    .boss,
     .action {
       padding: 2.5cqw;
       background: linear-gradient(#fb9952, #d64c32);
@@ -285,10 +290,39 @@
         0 3px #12192b;
       color: white;
     }
-    .boss {
+    .belt .statsButton {
       height: 13cqw;
-      font-size: 3.7cqw;
+      width: 14cqw;
+      padding: 0;
+      display: grid;
+      justify-items: center;
+      align-content: center;
+      gap: 1cqw;
+      font-size: 3.2cqw;
+      font-weight: bold;
     }
+    .statsButton span {
+      width: 5.6cqw;
+      height: 4.4cqw;
+      background: linear-gradient(#fff3a2 0 0) bottom left / 25% 45%,
+        linear-gradient(#fff3a2 0 0) bottom center / 25% 72%,
+        linear-gradient(#fff3a2 0 0) bottom right / 25% 100%;
+      background-repeat: no-repeat;
+    }
+    .metrics {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 2cqw;
+      margin: 3cqw 0;
+    }
+    .metrics div {
+      background: #183659;
+      border: 1px solid #4883ae;
+      border-radius: 9px;
+      padding: 2.5cqw 3cqw;
+    }
+    .metrics b { display: block; font-size: 6cqw; }
+    #liveStats .card .row { padding: 0.7cqw 0; }
     .auto {
       color: #98ffba;
       font-size: 3cqw;
@@ -426,7 +460,13 @@
     h3 .backList {
       width: auto;
       font-size: 3.3cqw;
-      color: #b7defe;
+      color: #ebf7ff;
+      border: 1px solid #82c5ec;
+      border-radius: 8px;
+      background: linear-gradient(#41658b, #294461);
+      box-shadow: inset 0 1px #ffffff30, 0 2px #101c30;
+      padding: 0 2.5cqw;
+      white-space: nowrap;
       margin-right: auto;
       min-height: 9cqw;
     }

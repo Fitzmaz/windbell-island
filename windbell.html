@@ -160,8 +160,8 @@
     .location {
       position: absolute;
       top: max(24cqw, calc(env(safe-area-inset-top) + 20cqw));
-      left: 22%;
-      width: 56%;
+      left: 17%;
+      width: 66%;
       background: #1d344de8;
       box-shadow: inset 0 0 0 1px #fce0a4;
       border-radius: 6px;
@@ -170,6 +170,12 @@
     }
     .location button {
       height: 9cqw;
+    }
+    #place {
+      flex: 1;
+      white-space: nowrap;
+      font-size: 3.4cqw;
+      letter-spacing: 0;
     }
     .arrow {
       color: #ffdb76;
@@ -276,7 +282,6 @@
     .belt:not(.automatic) .auto .icon {
       filter: grayscale(1);
     }
-    .boss,
     .action {
       padding: 2.5cqw;
       background: linear-gradient(#fb9952, #d64c32);
@@ -285,10 +290,39 @@
         0 3px #12192b;
       color: white;
     }
-    .boss {
+    .belt .statsButton {
       height: 13cqw;
-      font-size: 3.7cqw;
+      width: 14cqw;
+      padding: 0;
+      display: grid;
+      justify-items: center;
+      align-content: center;
+      gap: 1cqw;
+      font-size: 3.2cqw;
+      font-weight: bold;
     }
+    .statsButton span {
+      width: 5.6cqw;
+      height: 4.4cqw;
+      background: linear-gradient(#fff3a2 0 0) bottom left / 25% 45%,
+        linear-gradient(#fff3a2 0 0) bottom center / 25% 72%,
+        linear-gradient(#fff3a2 0 0) bottom right / 25% 100%;
+      background-repeat: no-repeat;
+    }
+    .metrics {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 2cqw;
+      margin: 3cqw 0;
+    }
+    .metrics div {
+      background: #183659;
+      border: 1px solid #4883ae;
+      border-radius: 9px;
+      padding: 2.5cqw 3cqw;
+    }
+    .metrics b { display: block; font-size: 6cqw; }
+    #liveStats .card .row { padding: 0.7cqw 0; }
     .auto {
       color: #98ffba;
       font-size: 3cqw;
@@ -426,7 +460,13 @@
     h3 .backList {
       width: auto;
       font-size: 3.3cqw;
-      color: #b7defe;
+      color: #ebf7ff;
+      border: 1px solid #82c5ec;
+      border-radius: 8px;
+      background: linear-gradient(#41658b, #294461);
+      box-shadow: inset 0 1px #ffffff30, 0 2px #101c30;
+      padding: 0 2.5cqw;
+      white-space: nowrap;
       margin-right: auto;
       min-height: 9cqw;
     }
@@ -955,22 +995,134 @@ function foliage(x, y, size, p) {
   for (let i = 0; i < 25; i++)
     r(x + rand(size * 2) - size, y - rand(14), 3, 2, p[3]);
 }
+// Zone landmarks are baked into the background, not drawn per animation frame.
+function fieldBackdrop() {
+  const y = ground;
+  if (s.zone === 0) {
+    for (const x of [23, 217]) {
+      r(x - 2, y - 85, 4, 85, "#744636");
+      for (const h of [75, 90, 105])
+        foliage(x, y - h, 22, ["#10584c", "#2f813f", "#63b734", "#d2eb50"]);
+    }
+  } else if (s.zone === 1) {
+    for (let x = 0; x < 240; x += 12) r(x, y - 22, 3, 22, "#743936");
+    for (const h of [13, 23]) r(0, y - h, 240, 3, "#ffbd72");
+    for (const x of [12, 225]) {
+      r(x, y - 92, 5, 90, "#773736");
+      r(x - 9, y - 93, 23, 4, "#4e273c");
+      for (const k of [-5, 10]) {
+        r(x + k, y - 89, 1, 9, ink);
+        oval(x + k, y - 73, 5, 8, "#c93138");
+        r(x + k - 2, y - 78, 4, 10, "#ffcb57");
+      }
+    }
+  } else if (s.zone === 2) {
+    for (const x of [5, 73, 161, 225]) {
+      const h = 40 + rand(50);
+      for (let j = 0; j < h; j++) {
+        const w = Math.min(11, Math.floor(j / 2));
+        r(x - w, y - h + j, w, 1, "#6539aa");
+        r(x, y - h + j, w, 1, "#bd8aff");
+        r(x + w, y - h + j, 1, 1, "#f3dbff");
+      }
+    }
+  } else if (s.zone === 3) {
+    for (const sign of [-1, 1]) {
+      const x = 120 + sign * 106;
+      r(x, y - 99, 4, 100, "#593531");
+      for (let j = 0; j < 30; j++) {
+        const width = 32 - j;
+        r(
+          sign < 0 ? x + 4 : x - width,
+          y - 95 + j,
+          width,
+          1,
+          j < 3 ? "#ffe175" : "#ab273a",
+        );
+      }
+      for (let k = 0; k < 3; k++)
+        line(
+          x - sign * (8 + k * 6),
+          y - 48,
+          x - sign * (15 + k * 6),
+          y - 42,
+          2,
+          "#ffe5a6",
+        );
+      for (let k = 0; k < 3; k++)
+        line(
+          x - sign * (15 + k * 6),
+          y - 42,
+          x - sign * (8 + k * 6),
+          y - 36,
+          2,
+          "#ffe5a6",
+        );
+    }
+  } else if (s.zone === 4) {
+    for (let x = 0; x < 240; x += 20) {
+      const h = 45 + rand(68);
+      r(x, y - h, 16, h, "#3c71a4");
+      r(x, y - h, 5, h, "#619ccd");
+      r(x, y - h, 16, 5, "#bef5ff");
+    }
+  } else {
+    for (const [size, color] of [
+      [62, "#66213c"],
+      [56, "#e3514a"],
+      [51, "#451733"],
+      [45, "#ff9557"],
+      [39, "#260f30"],
+    ])
+      oval(120, y - 48, size, size, color);
+    for (const x of [43, 186]) {
+      r(x, y - 103, 12, 104, "#52213d");
+      r(x, y - 100, 3, 99, "#ab4656");
+      for (const h of [99, 87, 28]) r(x - 3, y - h, 18, 4, "#fd9847");
+      oval(x + 6, y - 111, 6, 12, "#ef4425");
+      oval(x + 6, y - 107, 3, 7, "#ffda65");
+    }
+  }
+}
+function fieldTrim() {
+  for (const [x, width, y] of ledges) {
+    if (s.zone === 0) continue;
+    const [edge, face] = [
+      null,
+      ["#ffce84", "#975033"],
+      ["#e7bafa", "#803dd7"],
+      ["#f3d77e", "#9c7446"],
+      ["#edfdff", "#77c6ec"],
+      ["#ff894f", "#502039"],
+    ][s.zone];
+    r(x, y - 3, width, 12, face);
+    r(x, y - 3, width, 3, edge);
+    for (let j = 0; j < width; j += 14) {
+      r(x + j, y, 1, 9, ink);
+      if (s.zone === 4 || s.zone === 2) {
+        for (let k = 0; k < 5; k++)
+          r(x + j + k, y + 9, 1, rand(7) + 8 - Math.abs(2 - k) * 3, face);
+      }
+    }
+  }
+}
 function scenery() {
   H = Math.round((world.clientHeight / world.clientWidth) * 240);
   ground = H - 142;
-  ledges = [
-    [0, 240, ground],
-    [0, bounds[1][1] + 10, ground - heightOf[1]],
-    [bounds[2][0] - 10, 250 - bounds[2][0], ground - heightOf[2]],
-  ];
+  ledges = bounds.map(([lo, hi], i) => [
+    lo - 10,
+    hi - lo + 20,
+    ground - heightOf[i],
+  ]);
   bg.width = world.width = 240;
   bg.height = world.height = H;
   c = bg.getContext("2d");
   seed = 92;
   let sky = c.createLinearGradient(0, 0, 0, ground);
-  sky.addColorStop(0, "#3299ec");
-  sky.addColorStop(0.54, "#94e5fc");
-  sky.addColorStop(1, "#fff0be");
+  const palette = field?.sky ?? ["#3299ec", "#94e5fc", "#fff0be"];
+  sky.addColorStop(0, palette[0]);
+  sky.addColorStop(0.54, palette[1]);
+  sky.addColorStop(1, palette[2]);
   r(0, 0, 240, H, sky);
   for (let [x, y] of [
     [5, 96],
@@ -1088,6 +1240,7 @@ function scenery() {
     for (let i = 0; i < 7; i++)
       foliage(x - sign * rand(35), ground - 115 - rand(47), 18, greens);
   }
+  if (field) fieldBackdrop();
   for (let [x, w, y] of ledges) {
     let h = x || w < 240 ? 17 : 150;
     for (let j = 0; j < w; j += 16)
@@ -1120,22 +1273,24 @@ function scenery() {
       }
     }
   }
-  for (let [x, y] of [
-    [bounds[1][1] - 6, ledges[1][2]],
-    [bounds[2][0] + 12, ledges[2][2]],
-  ]) {
+  for (const [left, width, y] of ledges.slice(1)) {
+    if (field === fieldMaps[2]) continue;
+    const x = left === 0 ? width - 16 : left + 22;
     for (let j = y + 5; j < ground; j += 6) r(x - 1, j, 11, 2, "#945232");
     for (let i of [0, 7]) {
       r(x + i - 1, y + 3, 3, ground - y - 4, "#593632");
       r(x + i, y + 3, 1, ground - y - 4, "#e7ad68");
     }
   }
+  if (field) fieldTrim();
   for (let [x, y] of [
     [22, ground],
-    [212, ledges[2][2]],
-    [16, ledges[1][2]],
     [205, ground],
+    ...ledges
+      .slice(1)
+      .map(([left, width, y]) => [left + (left ? width - 18 : 16), y]),
   ]) {
+    if (field && s.zone !== 0) continue;
     r(x - 2, y - 10, 5, 8, cream);
     oval(x, y - 11, 6, 4, "#ac3930");
     oval(x, y - 12, 5, 3, "#fd6140");
@@ -1914,23 +2069,96 @@ const bounds = [
   [10, 86],
   [151, 230],
 ];
-let randomTerrain = false;
+// Each platform stores the walkable interval and height above the ground.
+// These same coordinates drive artwork, targeting, jumping and offline fights.
+const fieldMaps = [
+  {
+    style: "双层密集",
+    sky: ["#2784ba", "#8beea0", "#fffabc"],
+    platforms: [[59, 181, 43]],
+    pack: [
+      [59, 76, 93, 110, 127, 144, 161, 178],
+      [65, 83, 101, 119, 137, 155, 173],
+    ],
+  },
+  {
+    style: "长廊穿透",
+    sky: ["#88548d", "#ff996c", "#ffe298"],
+    platforms: [],
+    pack: [Array.from({ length: 12 }, (_, i) => 17 + i * 19)],
+  },
+  {
+    style: "三岛跳跃",
+    sky: ["#483288", "#aa89ff", "#ffcfff"],
+    platforms: [
+      [10, 58, 50],
+      [94, 146, 99],
+      [182, 230, 50],
+    ],
+    pack: [
+      [96, 144],
+      [12, 34, 56],
+      [97, 120, 143],
+      [184, 206, 228],
+    ],
+  },
+  {
+    style: "两翼夹攻",
+    sky: ["#1c7169", "#8ed69c", "#ffe19a"],
+    platforms: [],
+    pack: [[12, 32, 52, 72, 168, 188, 208, 228]],
+  },
+  {
+    style: "精英高台",
+    sky: ["#2355a0", "#71cbed", "#effaff"],
+    platforms: [[24, 216, 71]],
+    pack: [
+      [40, 80, 160, 200],
+      [47, 120, 193],
+    ],
+  },
+  {
+    style: "三卫守门",
+    sky: ["#42153e", "#c23e5f", "#ff9e71"],
+    platforms: [],
+    pack: [[65, 120, 175]],
+  },
+];
+let randomTerrain = false,
+  field = null;
 function terrain(randomize) {
-  if (!randomize && !randomTerrain) return;
+  const next = s.world && s.raid < 0 ? fieldMaps[s.zone] : null;
+  if (!randomize && !randomTerrain && next === field) return;
+  field = next;
   randomTerrain = randomize;
-  // Leave enough room for two platforms, within a single jump of each other.
-  const left = randomize ? 78 + pick(39) : 96;
-  const right = randomize ? left + 24 + pick(24) : 141;
-  bounds[1][1] = left - 10;
-  bounds[2][0] = right + 10;
-  const low = 43 + pick(10),
-    high = 72 + pick(14);
-  [heightOf[1], heightOf[2]] = randomize
-    ? pick(2)
-      ? [low, high]
-      : [high, low]
-    : [49, 78];
+  let platforms = field?.platforms ?? [
+    [10, 86, 49],
+    [151, 230, 78],
+  ];
+  if (randomize) {
+    const left = 78 + pick(39),
+      right = left + 24 + pick(24);
+    const low = 43 + pick(10),
+      high = 72 + pick(14),
+      flip = pick(2);
+    platforms = [
+      [10, left - 10, flip ? low : high],
+      [right + 10, 230, flip ? high : low],
+    ];
+  }
+  bounds.length = heightOf.length = 1;
+  for (const [left, right, height] of platforms) {
+    bounds.push([left, right]);
+    heightOf.push(height);
+  }
+  damageStacks.length = 0;
   scenery();
+}
+function fieldElite(point, i) {
+  if (s.raid > 0) return s.raid === 5 || (s.raid > 5 && i === 0);
+  if (field === fieldMaps[4]) return point.lane === 1;
+  if (field === fieldMaps[5]) return i === 1;
+  return s.wave % 2 === 0 && i === 0;
 }
 function towerPopulation() {
   const elite = s.raid === 5;
@@ -1951,33 +2179,15 @@ function spawn(big = false, keepPosition = false) {
   walking = false;
   round = 0;
   const population =
-    tower && !big
-      ? towerPopulation()
-      : !s.world
-        ? populations[s.zone]
-        : [
-            populations[5],
-            [Array.from({ length: 12 }, (_, i) => 17 + i * 19), [], []],
-            populations[4],
-            populations[2],
-            populations[3],
-            populations[0],
-          ][s.zone];
+    tower && !big ? towerPopulation() : (field?.pack ?? populations[s.zone]);
+  if (field === fieldMaps[3] && !big && !stance)
+    stance = { x: 120, lane: 0, dir: -1 };
   const slots = population.flatMap((xs, lane) =>
     xs.map((x) => ({ lane, x, id: lane * 1000 + x })),
   );
   enemies = big
     ? [makeEnemy({ lane: 0, x: 160, id: -1 }, true)]
-    : slots.map((p, i) =>
-        makeEnemy(
-          p,
-          false,
-          tower
-            ? s.raid === 5 || (s.raid > 5 && i === 0)
-            : (s.wave % 2 === 0 && i === 0) ||
-                (s.world && s.zone === 4 && i === 2),
-        ),
-      );
+    : slots.map((p, i) => makeEnemy(p, false, fieldElite(p, i)));
   mob = enemies[0];
   refreshSkills();
   aim();
@@ -2080,7 +2290,22 @@ function advanceMotion(seconds) {
       continue;
     }
     const cross = destination.lane !== stance.lane;
-    const landing = clamp(stance.x, ...bounds[destination.lane]);
+    let landing = clamp(stance.x, ...bounds[destination.lane]);
+    // Drop to the ground first when the next island is beyond jump range.
+    if (
+      cross &&
+      stance.lane &&
+      Math.abs(landing - clamp(landing, ...bounds[stance.lane])) > 72
+    ) {
+      jump = {
+        start: stance.x,
+        x: stance.x,
+        lane: 0,
+        elapsed: 0,
+        duration: 0.42,
+      };
+      continue;
+    }
     const dx = (cross ? landing : destination.x) - stance.x;
     if (cross && Math.abs(dx) <= 72.00001) {
       const x = clamp(destination.x, stance.x - 72, stance.x + 72);
@@ -2529,6 +2754,19 @@ function advanceCombat(ms, now) {
         step = Math.min(step, shot.hits[0].at - shot.elapsed);
     }
     if (state.pulse) step = Math.min(step, state.pulse.left);
+    if (field === fieldMaps[3] && !boss) {
+      for (const m of enemies) {
+        if (m.freeze > round) continue;
+        const dx = stance.x - m.x;
+        const sign = Math.sign(dx);
+        let room = Math.abs(dx) - 14;
+        for (const other of enemies) {
+          const gap = sign * (other.x - m.x);
+          if (gap > 0) room = Math.min(room, gap - 16);
+        }
+        m.x += sign * Math.min(Math.max(0, room), step * 0.022);
+      }
+    }
     if (!attack || dash) advanceMotion(step / 1000);
     if (attack) attack.elapsed += step;
     ms -= step;
@@ -3173,66 +3411,98 @@ function bookWorld(w) {
   bookZone = w ? 5 + w : s.zone;
   panel(4);
 }
+const mapCode = (zone = s.zone, w = s.world) => zone + 1 + "-" + (w + 1);
+function statisticsPanel() {
+  return (
+    row(
+      "<b>" +
+        mapCode() +
+        " " +
+        zones[s.zone] +
+        " · " +
+        worlds[s.world] +
+        "</b><br><small>战斗时长 <span id='statSeconds'>" +
+        fmt(efficiency.seconds) +
+        "</span> 秒</small>",
+      btn("重置统计", "resetEfficiency();panel(13)", true),
+    ) +
+    '<div id="liveStats">' +
+    statisticsBody() +
+    "</div>"
+  );
+}
+function statisticsBody() {
+  const e = efficiency;
+  const hourly = (n) =>
+    e.seconds ? fmt(Math.round((n * 3600) / e.seconds)) : "—";
+  const metric = (name, value) =>
+    "<div><small>" + name + "</small><b>" + value + "</b></div>";
+  return (
+    (s.raid > 0 ? "<small>爬塔已暂停，以下仅统计野外战斗。</small>" : "") +
+    '<div class="metrics">' +
+    metric("每小时击杀", hourly(e.kills)) +
+    metric(
+      (s.world ? focuses[s.zone] : "装备") + " / 小时",
+      hourly(s.world ? e.target : e.gear),
+    ) +
+    "</div>" +
+    card(
+      row("击败怪物", fmt(e.kills)) +
+        row("首领击败", fmt(e.bosses)) +
+        row(
+          "平均首领用时",
+          e.bosses ? (e.bossTime / e.bosses).toFixed(1) + " 秒" : "—",
+        ),
+    ) +
+    card(
+      row("装备掉落", fmt(e.gear)) +
+        row("获得卷轴", fmt(e.scrolls)) +
+        row("使用药水", fmt(e.potions)) +
+        row("战败", fmt(e.deaths)),
+    ) +
+    "<small>按战斗时间估算，掉落按自动分解前计算。换图、切换角色或离线结算后重新统计。</small>" +
+    (s.legacyTower
+      ? card(
+          "旧塔纪念 · 通关 " +
+            s.legacyTower.best +
+            " 层，星砂 " +
+            fmt(s.legacyTower.dust) +
+            "。旧升阶加成已退役。",
+        )
+      : "")
+  );
+}
 function raidPanel() {
   const w = s.world,
     n = checkpoint();
-  let text = card(
-    row(
-      "<b>" + worlds[w] + " · " + zones[s.zone] + "</b>",
-      btn("重置统计", "resetEfficiency();panel(3)", true),
-    ) +
-      "<small>" +
-      efficiencyText() +
-      "<br>每 " +
-      mapWaves +
-      " 波出现首领，换图重计。离线最多 8 小时。</small>",
-  );
-  if (s.level < 60) return text + card("Lv.60 开启困难世界与职业遗物");
-  text = worldTabs(w, "changeWorld") + text;
-  if (!w)
-    return (
-      text +
-      card(
-        "困难世界已开放，点击上方「困难」开始刷取 Lv.60 装备。" +
-          (s.legacyTower
-            ? "<br>旧塔纪念 · 通关 " +
-              s.legacyTower.best +
-              " 层，星砂 " +
-              fmt(s.legacyTower.dust) +
-              "。原升阶加成已退役。"
-            : ""),
-      )
-    );
-  const nLabel = s.raid > 0 ? s.raid : n;
+  if (s.level < 60) return "";
+  const tabs = worldTabs(w, "changeWorld");
+  if (!w) return tabs;
   return (
-    text +
+    tabs +
     card(
       row(
-        "<b>" + worlds[w] + "风铃塔 · " + s.towers[w] + "/10</b>",
+        "<b>" +
+          worlds[w] +
+          "风铃塔 · " +
+          s.towers[w] +
+          "/10</b><br><small>" +
+          (n <= 10
+            ? floorKind(n) +
+              " · " +
+              towerTime +
+              " 秒" +
+              (n === 10 ? " · 生命 " + fmt(towerHp(10)) : "")
+            : "已通关") +
+          "</small>",
         s.raid > 0
           ? btn("退出爬塔", "leaveTower('已退出爬塔');closePanel()", true)
           : n <= 10
             ? btn("挑战第 " + n + " 层", "startTower()")
             : w === 1
               ? btn("前往噩梦", "changeWorld(2)")
-              : "已通关",
-      ) +
-        (n <= 10
-          ? "<small>第 " +
-            nLabel +
-            " 层 · " +
-            floorKind(nLabel) +
-            " · " +
-            towerTime +
-            " 秒" +
-            (nLabel === 10 ? " · 生命 " + fmt(towerHp(10)) : "") +
-            "<br>仅在线，自动下一层。失败从当前层重试，每层只领奖一次。<br>"
-          : "<small>") +
-        "1～9 层奖励卷轴和碎片，6～9 层额外获得极品装备。" +
-        (w === 1
-          ? "第 5 层推进遗物收集，通关开启噩梦世界。"
-          : "通关获得噩梦首领战利品。") +
-        "</small>",
+              : "",
+      ),
     )
   );
 }
@@ -3272,26 +3542,20 @@ function advanceHunt(boss) {
 function mapPanel() {
   return (
     raidPanel() +
-    (!s.world
-      ? "<small>高于地图等级 10 级起经验递减，高出 16 级停止获得经验。</small>"
-      : "<small>六区同级，地图决定主要掉落。图鉴可用本世界碎片制作装备。</small>") +
     zones
       .map((z, k) =>
         card(
           row(
             "<b>" +
-              (s.world ? k + 1 + "-1" : "Lv." + levels[k]) +
+              mapCode(k) +
               " " +
               z +
               "</b><br><small>" +
               (s.world
-                ? focuses[k] +
-                  " · 首领 " +
-                  s.bosses[6 * (s.world - 1) + k] +
-                  " 次"
-                : s.won.includes(k)
-                  ? "首领已击败"
-                  : "首领未击败") +
+                ? fieldMaps[k].style + " · " + focuses[k]
+                : "Lv." +
+                  levels[k] +
+                  (s.won.includes(k) ? " · 首领已击败" : "")) +
               "</small>",
             btn("掉落", "showDrops(" + k + ")", true) +
               btn(
@@ -4221,6 +4485,7 @@ const titles = [
   "装备",
   "新增角色",
   "职业遗物",
+  "挂机统计",
 ];
 $("nav").innerHTML = [
   ["role", 0],
@@ -4292,7 +4557,7 @@ belt.innerHTML =
     .join("") +
   '<button class="auto" onclick="toggleAuto()">' +
   icons.auto +
-  '<span></span></button><button class="action boss" onclick="panel(3)"></button>';
+  '<span></span></button><button class="action statsButton" onclick="panel(13)"><span aria-hidden="true"></span>统计</button>';
 const skillButtons = Array.from(belt.querySelectorAll(".skill"));
 function paintCooldowns(now) {
   skillButtons.forEach((button, i) => {
@@ -4337,8 +4602,8 @@ function hud() {
     s.raid > 0
       ? "风铃塔 " + s.raid + " 层 · " + Math.max(0, towerTime - round) + "s ›"
       : "<b>" +
-        (s.zone + 1) +
-        "-1</b> " +
+        mapCode() +
+        "</b> " +
         zones[s.zone] +
         (s.level === 60
           ? " · " + worlds[s.world] + " ›"
@@ -4365,12 +4630,6 @@ function hud() {
   });
   belt.classList.toggle("automatic", s.auto);
   belt.querySelector(".auto span").textContent = s.auto ? "全自动" : "半自动";
-  belt.querySelector(".boss").textContent =
-    s.raid > 0
-      ? floorKind(s.raid) + " ×" + enemies.length
-      : boss
-        ? "首领战"
-        : "第 " + s.wave + "/" + mapWaves + " 波";
   paintCooldowns(Date.now());
   c = $("portrait").getContext("2d");
   c.clearRect(0, 0, 30, 30);
@@ -5041,6 +5300,7 @@ function panel(i) {
         )
         .join("");
   if (i === 12) t = relicPanel();
+  if (i === 13) t = statisticsPanel();
   if (i === 10) {
     const shown = statsFor(w, viewed);
     t = card(
@@ -5145,7 +5405,13 @@ function panel(i) {
       (bw && bookFocus >= 0
         ? card(
             row(
-              "<b>" + zones[bookFocus] + " · " + focuses[bookFocus] + "</b>",
+              "<b>" +
+                mapCode(bookFocus, bw) +
+                " " +
+                zones[bookFocus] +
+                " · " +
+                focuses[bookFocus] +
+                "</b>",
               btn(
                 "前往挂机",
                 "travel(" + bookFocus + "," + bw + ")",
@@ -5638,7 +5904,7 @@ window.addEventListener("pagehide", () => {
 });
 function battleRunning() {
   if (s.raid > 0) return page === -1;
-  return [-1, 0, 1, 2, 4, 6, 7, 9, 10, 11].includes(page);
+  return [-1, 0, 1, 2, 4, 6, 7, 9, 10, 11, 13].includes(page);
 }
 setInterval(() => {
   if (!document.hidden && Date.now() - last >= 990) {
@@ -5646,6 +5912,10 @@ setInterval(() => {
     if (battleRunning()) {
       const previousLevel = s.level;
       tick();
+      if (page === 13) {
+        $("statSeconds").textContent = fmt(efficiency.seconds);
+        $("liveStats").innerHTML = statisticsBody();
+      }
       if ([0, 2, 10].includes(page) && previousLevel !== s.level) panel(page);
       else {
         hud();
