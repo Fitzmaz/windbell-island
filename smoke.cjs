@@ -801,7 +801,13 @@ async function run() {
           plan.original[1] = false;
           refreshSkills();
           const hits = targets(actions[1]);
-          if (j === 1 && b === 0) check(hits.length === 14, "全屏");
+          if (j === 1 && b === 0)
+            check(
+              hits.length === 14 &&
+                actions[1].cd === 10 &&
+                actions[1].count === 15,
+              "全屏",
+            );
           if (j === 0 || (j === 2 && b === 0))
             check(
               hits.every((t) => t.lane === stance.lane),
@@ -834,6 +840,23 @@ async function run() {
             tick(Date.now() + i * 1000);
           }
           spawn();
+          if (j !== 1) {
+            stance = { x: 120, lane: 0, dir: 1 };
+            const near = makeEnemy({ x: 106, lane: 0 });
+            enemies = [near];
+            if (j === 0)
+              enemies.push(makeEnemy({ x: 200, lane: 0 }, false, true));
+            mob = enemies.at(-1);
+            aim();
+            advanceMotion(0.2);
+            if (j === 0)
+              check(
+                mob === near && stance.x === 120 && stance.dir === -1,
+                "近战原地转身",
+              );
+            else check(stance.x !== 120, "弓手走位");
+            spawn();
+          }
           const start = stance.x;
           enemies = [makeEnemy({ x: 220, lane: 0 })];
           aim();
@@ -1291,8 +1314,11 @@ async function run() {
         if (k === 0) {
           for (const lane of [0, 1, 2]) {
             const pack = enemies.filter((m) => m.lane === lane);
-            if (pack.length !== 5 || surfaceY(pack[0]) <= surfaceY(pack.at(-1)))
-              throw new Error("斜坡层高");
+            if (
+              pack.length !== 5 ||
+              ledges[lane][2] !== ground - heightOf[lane]
+            )
+              throw new Error("平台层高");
           }
           stance = { x: 43, lane: 1, dir: 1 };
           const piercing = targets({
@@ -1301,20 +1327,21 @@ async function run() {
             range: 230,
             count: 10,
           });
-          if (!piercing.length || piercing.length >= 5)
-            throw new Error("坡度应限制穿透");
+          if (piercing.length !== 5 || piercing.some((m) => m.lane !== 1))
+            throw new Error("穿透只命中同层");
           stance.x = 120;
           const area = targets({ id: 5, shape: "环身", range: 62, count: 12 });
           if (
             new Set(area.map((m) => m.lane)).size !== 3 ||
-            heroHeight() !== heightAt(stance)
+            heroHeight() !== heightOf[stance.lane]
           )
             throw new Error("三层范围命中");
         }
         if (k === 3) {
-          destination = { ...stance };
+          if (player.job !== 0 || destination.x !== 120)
+            throw new Error("战士应在中间等怪");
           advanceCombat(5000, Date.now());
-          if (new Set(enemies.map((m) => m.x)).size !== 2)
+          if (stance.x !== 120 || new Set(enemies.map((m) => m.x)).size !== 2)
             throw new Error("夹攻怪物未重叠");
         }
         results.push([

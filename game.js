@@ -1968,7 +1968,7 @@ function damageLayout(time) {
     const half = Math.ceil(width / 2);
     const x = clamp(Math.round(stack.x), half, 240 - half);
     const y =
-      surfaceY({ lane: target.lane, x: stack.x }) -
+      ledges[target.lane][2] -
       (target.big ? 72 : target.elite ? 50 : 41) -
       Math.round(age * 0.012);
     for (const [n, row] of rows.entries()) {
@@ -1999,7 +1999,7 @@ function impact(hit, crit, power, mob) {
   addDamageRow(mob, hit, crit, hitAt);
   fx.push({
     x: mob.x,
-    y: surfaceY(mob) - 25,
+    y: ledges[mob.lane][2] - 25,
     t: hitAt,
     power,
     dead: mob.hp <= 0,
@@ -2051,7 +2051,7 @@ function draw(t) {
     );
   for (const target of enemies) {
     const x = target.x,
-      y = surfaceY(target) - 3,
+      y = ledges[target.lane][2] - 3,
       big = target.big;
     oval(x, y, 10, 2, "#19223d66");
     c.save();

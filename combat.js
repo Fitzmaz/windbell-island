@@ -29,13 +29,8 @@ let enemies = [],
   actions,
   round = 0;
 const heightOf = [0, 49, 78];
-// All three grass terraces follow the same profile, including the ground.
-function slopeRise(x) {
-  return field?.slope ? Math.round(clamp(x - 60, 0, 120) * field.slope) : 0;
-}
-const heightAt = (p) => heightOf[p.lane] + slopeRise(p.x);
-const surfaceY = (p) => ground - heightAt(p);
-const distance = (a, b) => Math.hypot(a.x - b.x, heightAt(a) - heightAt(b));
+const distance = (a, b) =>
+  Math.hypot(a.x - b.x, heightOf[a.lane] - heightOf[b.lane]);
 function refreshSkills() {
   fox = null;
   const now = Date.now();
@@ -88,9 +83,8 @@ const bounds = [
 // These same coordinates drive artwork, targeting, jumping and offline fights.
 const fieldMaps = [
   {
-    style: "三层斜坡",
+    style: "三层平台",
     sky: ["#2784ba", "#8beea0", "#fffabc"],
-    slope: 0.25,
     platforms: [
       [43, 154, 44],
       [87, 198, 88],
@@ -213,6 +207,7 @@ function spawn(big = false, keepPosition = false) {
   aim();
 }
 const walkSpeed = 74;
+const basicRanges = [34, 115, 190];
 let destination,
   jump,
   dash,
@@ -223,15 +218,28 @@ function aim() {
     mob = destination = null;
     return;
   }
-  // Prefer continuing a pursuit over switching platforms.
+  const melee = player.job === 0 && stance;
+  const reachable = (m) =>
+    melee &&
+    m.lane === stance.lane &&
+    Math.abs(m.x - stance.x) <= basicRanges[0];
+  // Finish nearby enemies before pursuing a distant elite.
   const priority = (m) =>
     Number(m.big) * 100 +
+    Number(reachable(m)) * 40 +
     Number(m.elite) * 20 +
     Number(m === mob) * 8 +
     Number(m.lane === stance?.lane) * 4 +
     Number(player.job === 2 && m.mark > round) * 10 -
     (stance ? distance(m, stance) / 100 : 0);
   mob = enemies.reduce((best, m) => (priority(m) > priority(best) ? m : best));
+  const holdCenter = field === fieldMaps[3] && !boss;
+  if (melee && !jump && (holdCenter || reachable(mob))) {
+    const dir = Math.sign(mob.x - stance.x) || stance.dir;
+    destination = { x: holdCenter ? 120 : stance.x, lane: stance.lane, dir };
+    if (!dash) stance.dir = dir;
+    return;
+  }
   const [lo, hi] = bounds[mob.lane];
   let dir = mob.x < (lo + hi) / 2 ? -1 : 1;
   const gap =
@@ -259,7 +267,7 @@ function aim() {
       dir = Math.sign(dx);
     }
   }
-  if (actions[1].shape === "突进" && activeRelic() !== 1) {
+  if (!stance && actions[1].shape === "突进" && activeRelic() !== 1) {
     const count = (from, d) =>
       enemies.filter(
         (m) =>
@@ -277,11 +285,11 @@ function aim() {
   if (!jump && !dash) stance.dir = Math.sign(mob.x - stance.x) || dir;
 }
 function heroHeight() {
-  if (!jump) return heightAt(stance);
+  if (!jump) return heightOf[stance.lane];
   const p = jump.elapsed / jump.duration;
   return (
-    heightAt({ lane: stance.lane, x: jump.start }) * (1 - p) +
-    heightAt(jump) * p +
+    heightOf[stance.lane] * (1 - p) +
+    heightOf[jump.lane] * p +
     4 * p * (1 - p) * 40
   );
 }
@@ -296,6 +304,7 @@ function advanceMotion(seconds) {
       if (step !== dx) return;
       seconds -= Math.abs(step) / 650;
       dash = null;
+      aim();
       continue;
     }
     if (jump) {
@@ -353,7 +362,7 @@ function inBasicRange() {
   return (
     mob &&
     mob.lane === stance.lane &&
-    Math.abs(mob.x - stance.x) <= [34, 115, 190][player.job]
+    Math.abs(mob.x - stance.x) <= basicRanges[player.job]
   );
 }
 function twinCenters(range) {
@@ -393,14 +402,9 @@ function targets(a, centers) {
     case "分路": {
       if (a.shape === "突进" && activeRelic() === 1)
         return distance(stance, mob) <= 38 ? [mob] : [];
-      let ray = same
+      const ray = same
         .filter((m) => forward(m) >= 0 && forward(m) <= a.range)
         .sort((x, y) => forward(x) - forward(y));
-      // Piercing arrows have a narrow vertical hit band around the first hit.
-      if (field?.slope && a.shape !== "突进" && ray.length) {
-        const h = heightAt(ray[0]);
-        ray = ray.filter((t) => Math.abs(heightAt(t) - h) <= 9);
-      }
       if (a.shape !== "分路") return ray.slice(0, a.count);
       const lane = other.sort(
         (x, y) =>
@@ -423,7 +427,9 @@ function targets(a, centers) {
     case "环身":
     case "星环": {
       const pool =
-        field?.slope || (a.shape === "星环" && a.n >= 10) ? enemies : same;
+        field === fieldMaps[0] || (a.shape === "星环" && a.n >= 10)
+          ? enemies
+          : same;
       return nearest(pool.filter((m) => distance(m, stance) <= a.range)).slice(
         0,
         a.count,
@@ -538,8 +544,6 @@ function fireArrows(action, list, combo) {
   combat.shots.push({
     from,
     to,
-    aimHeight:
-      pierce && field?.slope && ray.length ? heightAt(ray[0]) : undefined,
     action,
     combo,
     flight,
@@ -966,7 +970,7 @@ function sendFox(target) {
     fromX: fox.x,
     fromH: fox.h,
     x: target.x,
-    h: heightAt(target) + 12,
+    h: heightOf[target.lane] + 12,
   };
 }
 function drawFox(time, dt) {
@@ -1024,13 +1028,13 @@ function drawArrows() {
         ? Math.min(1, (shot.cycle - t) / flight)
         : t / flight;
       const dx = to.x - from.x;
-      const dy = heightAt(from) - (shot.aimHeight ?? heightAt(to));
+      const dy = heightOf[from.lane] - heightOf[to.lane];
       const arc =
         Math.min(9, Math.abs(dx) * 0.07) + (i - (shot.copies - 1) / 2) * 4;
       const bend = arc * (1 - 1.65 * turn);
       const x = from.x + dx * progress;
       const y =
-        surfaceY(from) -
+        ledges[from.lane][2] -
         15 +
         dy * progress -
         4 * bend * progress * (1 - progress);
@@ -1069,12 +1073,8 @@ function drawTwinWard(effect, time) {
   const fade = clamp((effect.duration - age) / 330, 0, 1);
   const stars = effect.centers.map(({ x, lane }, i) => ({
     x,
-    base: surfaceY({ lane, x }) - 4,
-    y:
-      surfaceY({ lane, x }) -
-      10 -
-      open * 46 +
-      3 * Math.sin(age / 135 + i * Math.PI),
+    base: ledges[lane][2] - 4,
+    y: ledges[lane][2] - 10 - open * 46 + 3 * Math.sin(age / 135 + i * Math.PI),
   }));
   c.save();
   c.globalAlpha = fade;
@@ -1157,7 +1157,7 @@ function drawCast(time) {
     }
     const { start, action, job, from, hits } = effect;
     const p = clamp((time - start) / effect.duration, 0, 1);
-    const y = surfaceY(from) - 15;
+    const y = ledges[from.lane][2] - 15;
     c.save();
     c.globalAlpha = 1 - p * p;
     if (action.shape === "环身" || action.shape === "星环") {
@@ -1169,7 +1169,7 @@ function drawCast(time) {
         from.x,
         y,
         radius,
-        field?.slope || (job === 1 && action.n >= 10) ? radius : 13,
+        field === fieldMaps[0] || (job === 1 && action.n >= 10) ? radius : 13,
         0,
         0,
         Math.PI * 2,
@@ -1177,14 +1177,14 @@ function drawCast(time) {
       c.stroke();
     } else if (action.shape === "全屏") {
       for (const t of hits) {
-        const end = surfaceY(t) - 10;
+        const end = ledges[t.lane][2] - 10;
         line(t.x + 7, end - 62, t.x - 4, end - 32, 2, "#9bcaff");
         line(t.x - 4, end - 32, t.x + 3, end - 32, 2, "#dfefff");
         line(t.x + 3, end - 32, t.x, end, 2, "#fffdda");
       }
     } else {
       for (const t of hits) {
-        const ty = surfaceY(t) - 13;
+        const ty = ledges[t.lane][2] - 13;
         const x0 = from.x,
           y0 = y;
         const end = Math.min(1, p * 4);
