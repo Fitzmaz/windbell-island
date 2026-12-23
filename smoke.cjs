@@ -442,6 +442,16 @@ async function run() {
     await click("锁定");
     await click("返回对比");
     assert.equal(await p.evaluate(() => candidates(0)[0].item.lock), true);
+    await p.evaluate(() => {
+      s.scroll[0] = 1;
+    });
+    await click("强化");
+    const backToDetails = p.getByText("返回详情", { exact: true });
+    assert.equal(await backToDetails.count(), 0);
+    await click("使用");
+    assert.equal(await backToDetails.count(), 0);
+    await click("返回对比");
+    assert.equal(await p.evaluate(() => page), 9);
     await click("全部 · 按当前收益");
     assert.equal(await p.evaluate(() => candidates(0)[0].item.base), 9);
     const loopChecks = await p.evaluate(() => {

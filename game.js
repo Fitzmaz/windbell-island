@@ -1107,7 +1107,8 @@ function loadout() {
   return viewed.wear;
 }
 // Loot may replace a bag entry while a menu is open. Resolve the actual displayed item.
-let pickerScroll = null;
+let pickerScroll = null,
+  forgeFromPicker = false;
 function bagAction(index, wearNow, forgeNow = false) {
   const item = displayedBag[index];
   if (!s.bag.includes(item)) {
@@ -1620,6 +1621,7 @@ function bagPanel() {
 let bookZone = 0,
   report = "";
 function panel(i) {
+  if (i === 7 && page !== 7) forgeFromPicker = page === 9;
   let same = i === page,
     scroll = same ? $("sheet").scrollTop : 0;
   if (i !== 6 && i !== 7 && pickerScroll !== null) {
@@ -1955,9 +1957,12 @@ function panel(i) {
         (rollsLeft(o)
           ? "失败也消耗次数。"
           : !e && spentWithFailures(o) && !protectedGear(o)
-            ? "次数已用完。退出详情后将按同名同词条择优，可先返回详情锁定或穿戴。"
+            ? forgeFromPicker
+              ? "次数已用完。离开后将按同名同词条择优。" +
+                btn("锁定", "selected.lock=true;panel(7)", true)
+              : "次数已用完。退出详情后将按同名同词条择优，可先返回详情锁定或穿戴。"
             : "强化次数已用完。") +
-        btn("返回详情", "panel(6)", true) +
+        (forgeFromPicker ? "" : btn("返回详情", "panel(6)", true)) +
         (pickerScroll !== null ? btn("返回对比", "panel(9)", true) : "");
   }
   if (i === 8) t = card(report) + btn("收下", "closePanel()");
