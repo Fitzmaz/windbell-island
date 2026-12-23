@@ -567,21 +567,28 @@ function scenery() {
       foliage(x - sign * rand(35), ground - 115 - rand(47), 18, greens);
   }
   if (field) fieldBackdrop();
-  for (let [x, w, y] of ledges) {
+  for (let [x, w, baseY] of ledges) {
     let h = x || w < 240 ? 17 : 150;
     for (let j = 0; j < w; j += 16)
-      foliage(x + j, y - 2, 10, ["#23544c", "#337746", "#59a737", "#9fd844"]);
-    r(x, y, w, h, "#482f36");
+      foliage(x + j, baseY - slopeRise(x + j) - 2, 10, [
+        "#23544c",
+        "#337746",
+        "#59a737",
+        "#9fd844",
+      ]);
+    for (let j = 0; j < w; j++)
+      r(x + j, baseY - slopeRise(x + j), 1, h, "#482f36");
     for (let i = 0; i < w - 5; i += 6)
       for (let j = 6; j < h - 3; j += 6)
         r(
           x + i,
-          y + j,
+          baseY - slopeRise(x + i) + j,
           5,
           5,
           ["#613837", "#874635", "#a15c38", "#704037"][rand(4)],
         );
     for (let i = 0; i < w; i += 2) {
+      const y = baseY - slopeRise(x + i);
       let a = rand(6);
       r(x + i, y - 2, 2, 8 + a, "#353534");
       r(x + i, y - 2, 2, 6 + a, "#508229");
@@ -599,13 +606,22 @@ function scenery() {
       }
     }
   }
-  for (const [left, width, y] of ledges.slice(1)) {
+  for (const [lane, [left, width, baseY]] of ledges.entries()) {
+    if (!lane) continue;
     if (field === fieldMaps[2]) continue;
-    const x = left === 0 ? width - 16 : left + 22;
-    for (let j = y + 5; j < ground; j += 6) r(x - 1, j, 11, 2, "#945232");
+    const x = field?.slope
+      ? lane === 1
+        ? left + 10
+        : left + width - 18
+      : left === 0
+        ? width - 16
+        : left + 22;
+    const y = baseY - slopeRise(x);
+    const bottom = ground - slopeRise(x);
+    for (let j = y + 5; j < bottom; j += 6) r(x - 1, j, 11, 2, "#945232");
     for (let i of [0, 7]) {
-      r(x + i - 1, y + 3, 3, ground - y - 4, "#593632");
-      r(x + i, y + 3, 1, ground - y - 4, "#e7ad68");
+      r(x + i - 1, y + 3, 3, bottom - y - 4, "#593632");
+      r(x + i, y + 3, 1, bottom - y - 4, "#e7ad68");
     }
   }
   if (field) fieldTrim();
@@ -617,6 +633,7 @@ function scenery() {
       .map(([left, width, y]) => [left + (left ? width - 18 : 16), y]),
   ]) {
     if (field && s.zone !== 0) continue;
+    y -= slopeRise(x);
     r(x - 2, y - 10, 5, 8, cream);
     oval(x, y - 11, 6, 4, "#ac3930");
     oval(x, y - 12, 5, 3, "#fd6140");

@@ -1288,7 +1288,35 @@ async function run() {
       for (let k = 0; k < 6; k++) {
         travel(k);
         const left = enemies[0].x;
-        if (k === 3) advanceCombat(300, Date.now());
+        if (k === 0) {
+          for (const lane of [0, 1, 2]) {
+            const pack = enemies.filter((m) => m.lane === lane);
+            if (pack.length !== 5 || surfaceY(pack[0]) <= surfaceY(pack.at(-1)))
+              throw new Error("斜坡层高");
+          }
+          stance = { x: 43, lane: 1, dir: 1 };
+          const piercing = targets({
+            id: 3,
+            shape: "直线",
+            range: 230,
+            count: 10,
+          });
+          if (!piercing.length || piercing.length >= 5)
+            throw new Error("坡度应限制穿透");
+          stance.x = 120;
+          const area = targets({ id: 5, shape: "环身", range: 62, count: 12 });
+          if (
+            new Set(area.map((m) => m.lane)).size !== 3 ||
+            heroHeight() !== heightAt(stance)
+          )
+            throw new Error("三层范围命中");
+        }
+        if (k === 3) {
+          destination = { ...stance };
+          advanceCombat(5000, Date.now());
+          if (new Set(enemies.map((m) => m.x)).size !== 2)
+            throw new Error("夹攻怪物未重叠");
+        }
         results.push([
           ledges.length,
           enemies.length,
@@ -1309,7 +1337,7 @@ async function run() {
       return results;
     });
     assert.deepEqual(fields, [
-      [2, 15, 0, false],
+      [3, 15, 0, false],
       [1, 12, 0, false],
       [4, 11, 0, false],
       [1, 8, 0, true],
@@ -1335,17 +1363,19 @@ async function run() {
       const old = structuredClone(s);
       for (const k of ["world", "towers", "bosses", "elites", "shards"])
         delete old[k];
+      old.legacyTower = { best: 30, dust: 210, ranks: parts.map(() => 29) };
       old.best = 30;
       old.dust = 210;
       old.slotRanks = parts.map(() => 29);
       const restored = reload(old);
       check(
         restored.world === 0 &&
-          restored.legacyTower.best === 30 &&
-          restored.legacyTower.dust === 210 &&
+          !("legacyTower" in restored) &&
+          !("best" in restored) &&
+          !("dust" in restored) &&
           !restored.slotRanks &&
           restored.towers[1] === 0,
-        "旧塔归档",
+        "清除旧塔纪念",
       );
       const clear = () => {
         for (const m of enemies) m.hp = 0;

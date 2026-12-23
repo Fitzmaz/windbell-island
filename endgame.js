@@ -38,12 +38,7 @@ function raidDefaults(v) {
   v.elites ??= Array(12).fill(0);
   v.bosses ??= Array(12).fill(0);
   v.shards ??= [0, 0];
-  if (v.best || v.dust || v.slotRanks?.some(Boolean))
-    v.legacyTower = {
-      best: v.best || 0,
-      dust: v.dust || 0,
-      ranks: v.slotRanks || Array(10).fill(0),
-    };
+  delete v.legacyTower;
   delete v.best;
   delete v.dust;
   delete v.slotRanks;
@@ -69,11 +64,7 @@ function validWorldSave(v, int, list) {
         (!v.towers[2] || v.towers[1] === 10))) &&
     (v.elites === undefined || counts(v.elites, 12)) &&
     (v.bosses === undefined || counts(v.bosses, 12)) &&
-    (v.shards === undefined || counts(v.shards, 2)) &&
-    (v.legacyTower === undefined ||
-      (int(v.legacyTower?.best, 0, 30) &&
-        int(v.legacyTower.dust) &&
-        counts(v.legacyTower.ranks, 10)))
+    (v.shards === undefined || counts(v.shards, 2))
   );
 }
 function addWorldCatalog() {
@@ -282,16 +273,7 @@ function statisticsBody() {
         row("使用药水", fmt(e.potions)) +
         row("战败", fmt(e.deaths)),
     ) +
-    "<small>按战斗时间估算，掉落按自动分解前计算。换图、切换角色或离线结算后重新统计。</small>" +
-    (s.legacyTower
-      ? card(
-          "旧塔纪念 · 通关 " +
-            s.legacyTower.best +
-            " 层，星砂 " +
-            fmt(s.legacyTower.dust) +
-            "。旧升阶加成已退役。",
-        )
-      : "")
+    "<small>按战斗时间估算，掉落按自动分解前计算。换图、切换角色或离线结算后重新统计。</small>"
   );
 }
 function raidPanel() {
