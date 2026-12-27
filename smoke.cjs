@@ -463,6 +463,31 @@ async function run() {
       await p.locator("#sheet .card").nth(1).innerText(),
       /本次制作/,
     );
+    // 制作总览: switch between the best piece and the full list.
+    assert.equal(
+      await p
+        .getByRole("button", { name: "再次制作 · 材料不足", exact: true })
+        .isDisabled(),
+      true,
+    );
+    await pickBatch("全部");
+    const viewAll = p
+      .locator("#sheet")
+      .getByRole("button", { name: "查看", exact: true });
+    assert.equal(await viewAll.count(), 199);
+    await viewAll.nth(150).click();
+    assert.deepEqual(
+      await p.evaluate(() => [
+        selected === crafted.items[151],
+        $("sheet").scrollTop > 0,
+      ]),
+      [true, true],
+    );
+    await pickBatch("最高分");
+    assert.equal(
+      await p.evaluate(() => selected === crafted.items[0]),
+      true,
+    );
     await click("‹ 返回制作");
     assert.match(
       await p.locator("#toast").innerText(),
@@ -474,8 +499,33 @@ async function run() {
     );
     assert.ok(kept >= 1 && kept <= 70);
     await setOre(100);
+    await p.evaluate(() => ($("sheet").scrollTop = 120));
     assert.deepEqual(await pressCraft("制作 ×6 · 90"), [6, 10, 6, 6]);
+    // 再次制作 keeps the recipe and batch size and settles the previous batch.
+    assert.equal(
+      await p
+        .getByRole("button", { name: "再次制作 · 材料不足", exact: true })
+        .isDisabled(),
+      true,
+    );
+    await p.evaluate(() => {
+      s.ore = 100;
+      panel(6);
+    });
+    const again = await p.evaluate(() => {
+      const before = sold;
+      [...document.querySelectorAll("#sheet button")]
+        .find((b) => b.textContent === "再次制作 ×6 · 90")
+        .click();
+      return [page, crafted.n, sold - before, $("sheet").scrollTop, s.ore];
+    });
+    assert.equal(again[0], 6);
+    assert.equal(again[1], 6);
+    assert.ok(again[2] >= 0 && again[2] <= 6);
+    assert.equal(again[3], 0);
+    assert.equal(again[4], 10 + again[2]);
     await click("‹ 返回制作");
+    assert.equal(await p.evaluate(() => $("sheet").scrollTop), 120);
     await setOre(10);
     assert.deepEqual(await pressCraft("制作 15"), [4, 10, null, 0]);
     await setOre(3000);

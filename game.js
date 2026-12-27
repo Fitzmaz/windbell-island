@@ -1391,7 +1391,28 @@ function setCraftBatch(n) {
   craftBatch = n;
   panel(4);
 }
-function craft(id) {
+function showCrafted(all) {
+  if (!crafted) return;
+  crafted.show = all;
+  // A drop can trim an unviewed copy while the batch is open, so re-pick from the bag.
+  if (!all) selected = crafted.items.find((x) => s.bag.includes(x)) || selected;
+  panel(6);
+}
+function viewCrafted(k) {
+  const o = crafted && crafted.items[k];
+  if (!o || !s.bag.includes(o)) return;
+  selected = o;
+  panel(6);
+  // The picked detail sits below the whole list, so bring it into view.
+  const pick = $("craftedPick");
+  if (pick) pick.scrollIntoView();
+}
+function craftAgain() {
+  if (crafted) craft(crafted.id, true);
+}
+// again reuses the open batch view: the previous batch is settled first and
+// the saved list scroll is kept, so returning still lands on the same recipe.
+function craft(id, again = false) {
   let d = catalog[id],
     cost = craftCost(d),
     w = gearWorld(d);
@@ -1404,8 +1425,17 @@ function craft(id) {
     return;
   const n = craftCount(d);
   if (n < 1) return toast("材料不足");
+  if (again) {
+    const before = sold;
+    trimCopies(crafted.items[0]);
+    if (sold > before)
+      toast(
+        "上一批已分解 " +
+          (sold - before) +
+          " 件较差的同名装备并获得金币和碎片",
+      );
+  } else craftScroll = $("sheet").scrollTop;
   grantOre(w, -cost * n);
-  craftScroll = $("sheet").scrollTop;
   const made = [],
     tally = quality.map(() => 0);
   for (let i = 0; i < n; i++) {
@@ -1415,11 +1445,15 @@ function craft(id) {
     s.bag.push(o);
   }
   if (!s.seen.includes(id)) s.seen.push(id);
-  const better = (a, b) =>
-    itemScore(a) - itemScore(b) || a.q - b.q || a.v - b.v;
-  selected = made.reduce((best, o) => (better(o, best) > 0 ? o : best));
-  crafted = n > 1 ? { n, tally } : null;
+  const ranked = made
+    .map((o) => ({ o, score: itemScore(o) }))
+    .sort((x, y) => y.score - x.score || y.o.q - x.o.q || y.o.v - x.o.v);
+  selected = ranked[0].o;
+  crafted = n > 1
+    ? { id, n, tally, items: ranked.map((x) => x.o), show: false }
+    : null;
   panel(6);
+  if (again) $("sheet").scrollTop = 0;
 }
 // Defer cleanup until the user has seen the last roll and can lock or equip it.
 let craftScroll = null;
@@ -1899,7 +1933,8 @@ function panel(i) {
         "</b>",
     );
     if (i === 6) {
-      if (crafted)
+      if (crafted) {
+        const again = craftCount(d);
         t =
           card(
             "<b>制作总览</b>　本次制作 " +
@@ -1919,8 +1954,41 @@ function panel(i) {
                 )
                 .filter(Boolean)
                 .join("　") +
-              "<br><small>下面是本次最高分的一件。离开详情后其余按同名和词条择优分解。</small>",
-          ) + t;
+              row(
+                btn("最高分", "showCrafted(false)", crafted.show) +
+                  btn("全部", "showCrafted(true)", !crafted.show),
+                btn(
+                  again < 1
+                    ? "再次制作 · 材料不足"
+                    : again > 1
+                      ? "再次制作 ×" + again + " · " + again * craftCost(d)
+                      : "再次制作",
+                  "craftAgain()",
+                  true,
+                  again < 1,
+                ),
+              ),
+          ) +
+          (crafted.show
+            ? crafted.items
+                .map((x, k) => ({ x, k }))
+                .filter(({ x }) => s.bag.includes(x))
+                .map(({ x, k }) =>
+                  card(
+                    row(
+                      desc(x) + "　" + itemScore(x) + " 分",
+                      x === selected
+                        ? btn("当前", "void 0", false, true)
+                        : btn("查看", "viewCrafted(" + k + ")", true),
+                    ),
+                  ),
+                )
+                .join("")
+            : "") +
+          '<div id="craftedPick">' +
+          t +
+          "</div>";
+      }
       t +=
         (!e && w[p]
           ? card(
