@@ -1873,9 +1873,7 @@ function panel(i) {
     let p = d.p,
       e = w[p] === o;
     t = card(
-      (craftScroll !== null
-        ? "<b>制作完成" + (crafted ? " ×" + crafted.n : "") + "</b> · "
-        : "") +
+      (craftScroll !== null ? "<b>制作完成</b> · " : "") +
         quality[o.q] +
         "　当前 " +
         itemScore(o) +
@@ -1890,18 +1888,6 @@ function panel(i) {
         "～" +
         rollMax(d, o.q) +
         "</small>" +
-        (crafted
-          ? "<br><small>本次制作 " +
-            crafted.n +
-            " 件 · " +
-            quality
-              .map((name, q) =>
-                crafted.tally[q] ? name + " " + crafted.tally[q] : "",
-              )
-              .filter(Boolean)
-              .join(" · ") +
-            " · 展示最高分</small>"
-          : "") +
         "<br>强化 " +
         o.plus +
         " 次成功　剩余 " +
@@ -1912,7 +1898,29 @@ function panel(i) {
         "◇".repeat(limit(p) - o.used) +
         "</b>",
     );
-    if (i === 6)
+    if (i === 6) {
+      if (crafted)
+        t =
+          card(
+            "<b>制作总览</b>　本次制作 " +
+              crafted.n +
+              " 件<br>" +
+              quality
+                .map((name, q) =>
+                  crafted.tally[q]
+                    ? '<span style="color:' +
+                      colors[q] +
+                      '">' +
+                      name +
+                      " " +
+                      crafted.tally[q] +
+                      "</span>"
+                    : "",
+                )
+                .filter(Boolean)
+                .join("　") +
+              "<br><small>下面是本次最高分的一件。离开详情后其余按同名和词条择优分解。</small>",
+          ) + t;
       t +=
         (!e && w[p]
           ? card(
@@ -1942,7 +1950,7 @@ function panel(i) {
           true,
         ) +
         (!e ? btn("分解", "scrap()", true, o.lock) : "");
-    else
+    } else
       t +=
         rates
           .map((_, k) => {

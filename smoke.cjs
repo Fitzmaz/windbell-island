@@ -455,8 +455,14 @@ async function run() {
       .scrollIntoViewIfNeeded();
     assert.deepEqual(await pressCraft("制作 ×200 · 3000"), [6, 0, 200, 200]);
     const craftedId = await p.evaluate(() => selected.id);
-    assert.match(await p.locator("#sheet").innerText(), /制作完成 ×200/);
-    assert.match(await p.locator("#sheet").innerText(), /本次制作 200 件/);
+    assert.match(
+      await p.locator("#sheet .card").first().innerText(),
+      /^制作总览[\s\u3000]*本次制作 200 件/,
+    );
+    assert.doesNotMatch(
+      await p.locator("#sheet .card").nth(1).innerText(),
+      /本次制作/,
+    );
     await click("‹ 返回制作");
     assert.match(
       await p.locator("#toast").innerText(),
