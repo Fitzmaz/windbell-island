@@ -5132,6 +5132,17 @@ function forge(i) {
   } else toast("强化失败，消耗一次机会");
   panel(7);
 }
+// 0 crafts as many as the materials allow; material limits still cap fixed sizes.
+let craftBatch = 1,
+  crafted = null;
+function craftCount(d) {
+  const afford = Math.floor(stock(gearWorld(d)) / craftCost(d));
+  return craftBatch ? Math.min(craftBatch, afford) : afford;
+}
+function setCraftBatch(n) {
+  craftBatch = n;
+  panel(4);
+}
 function craft(id) {
   let d = catalog[id],
     cost = craftCost(d),
@@ -5143,12 +5154,23 @@ function craft(id) {
     (d.job >= 0 && d.job !== bookJob)
   )
     return;
-  if (stock(w) < cost) return toast("材料不足");
-  grantOre(w, -cost);
+  const n = craftCount(d);
+  if (n < 1) return toast("材料不足");
+  grantOre(w, -cost * n);
   craftScroll = $("sheet").scrollTop;
-  selected = make(d, 2 + pick(3));
-  s.bag.push(selected);
+  const made = [],
+    tally = quality.map(() => 0);
+  for (let i = 0; i < n; i++) {
+    const o = make(d, 2 + pick(3));
+    tally[o.q]++;
+    made.push(o);
+    s.bag.push(o);
+  }
   if (!s.seen.includes(id)) s.seen.push(id);
+  const better = (a, b) =>
+    itemScore(a) - itemScore(b) || a.q - b.q || a.v - b.v;
+  selected = made.reduce((best, o) => (better(o, best) > 0 ? o : best));
+  crafted = n > 1 ? { n, tally } : null;
   panel(6);
 }
 // Defer cleanup until the user has seen the last roll and can lock or equip it.
@@ -5156,8 +5178,21 @@ let craftScroll = null;
 function finishInspection() {
   if (![6, 7].includes(page)) return;
   craftScroll = null;
-  if (s.bag.includes(selected) && !trimCopies(selected))
-    toast("已有更好的同名装备，已分解并获得金币和碎片");
+  const batch = crafted;
+  crafted = null;
+  const before = sold;
+  if (s.bag.includes(selected)) trimCopies(selected);
+  const trimmed = sold - before;
+  if (!trimmed) return;
+  toast(
+    batch
+      ? "本次制作 " +
+          batch.n +
+          " 件，已分解 " +
+          trimmed +
+          " 件较差的同名装备并获得金币和碎片"
+      : "已有更好的同名装备，已分解并获得金币和碎片",
+  );
 }
 function bookTab(job) {
   bookJob = job;
@@ -5498,9 +5533,18 @@ function panel(i) {
           rollMax(visible[0], 4)
         : "") +
       "　<small>同区首领装备 2 件攻击 +10，3 件暴击 +10%。首领戒指寻宝 +10%。</small>" +
+      row(
+        "<small>每次制作数量，材料不足时按可制作的数量执行</small>",
+        [1, 5, 10, 0]
+          .map((k) =>
+            btn(k ? "×" + k : "全部", "setCraftBatch(" + k + ")", craftBatch !== k),
+          )
+          .join(""),
+      ) +
       visible
-        .map((x) =>
-          card(
+        .map((x) => {
+          const n = craftCount(x);
+          return card(
             row(
               (bw && bookFocus >= 0 && isFocused(x) ? "<b>高概率 </b>" : "") +
                 (s.seen.includes(x.id) ? "✓ " : "◇ ") +
@@ -5521,15 +5565,17 @@ function panel(i) {
                     true,
                   )
                 : btn(
-                    "制作 " + craftCost(x),
+                    n > 1
+                      ? "制作 ×" + n + " · " + n * craftCost(x)
+                      : "制作 " + craftCost(x),
                     "craft(" + x.id + ")",
                     true,
                     (!bw && s.level < levels[x.z]) ||
                       (bookJob !== x.job && x.job >= 0),
                   ),
             ),
-          ),
-        )
+          );
+        })
         .join("");
   }
   if (i === 5)
@@ -5579,7 +5625,9 @@ function panel(i) {
     let p = d.p,
       e = w[p] === o;
     t = card(
-      (craftScroll !== null ? "<b>制作完成</b> · " : "") +
+      (craftScroll !== null
+        ? "<b>制作完成" + (crafted ? " ×" + crafted.n : "") + "</b> · "
+        : "") +
         quality[o.q] +
         "　当前 " +
         itemScore(o) +
@@ -5594,6 +5642,18 @@ function panel(i) {
         "～" +
         rollMax(d, o.q) +
         "</small>" +
+        (crafted
+          ? "<br><small>本次制作 " +
+            crafted.n +
+            " 件 · " +
+            quality
+              .map((name, q) =>
+                crafted.tally[q] ? name + " " + crafted.tally[q] : "",
+              )
+              .filter(Boolean)
+              .join(" · ") +
+            " · 展示最高分</small>"
+          : "") +
         "<br>强化 " +
         o.plus +
         " 次成功　剩余 " +

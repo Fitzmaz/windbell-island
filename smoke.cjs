@@ -431,6 +431,56 @@ async function run() {
     await craftBtn.click();
     await click("分解");
     assert.equal(await p.evaluate(() => page), 4);
+    // Batch crafting: 全部 uses every material, fixed sizes are capped by it.
+    const pressCraft = (label) =>
+      p.evaluate((label) => {
+        const before = s.bag.length;
+        [...document.querySelectorAll("#sheet button")]
+          .find((b) => b.textContent === label)
+          .click();
+        return [page, s.ore, crafted && crafted.n, s.bag.length - before];
+      }, label);
+    const pickBatch = (label) =>
+      p.getByRole("button", { name: label, exact: true }).click();
+    const setOre = (ore) =>
+      p.evaluate((ore) => {
+        s.ore = ore;
+        panel(4);
+      }, ore);
+    await setOre(3000);
+    await pickBatch("全部");
+    await p
+      .getByRole("button", { name: "制作 ×200 · 3000" })
+      .last()
+      .scrollIntoViewIfNeeded();
+    assert.deepEqual(await pressCraft("制作 ×200 · 3000"), [6, 0, 200, 200]);
+    const craftedId = await p.evaluate(() => selected.id);
+    assert.match(await p.locator("#sheet").innerText(), /制作完成 ×200/);
+    assert.match(await p.locator("#sheet").innerText(), /本次制作 200 件/);
+    await click("‹ 返回制作");
+    assert.match(
+      await p.locator("#toast").innerText(),
+      /^本次制作 200 件，已分解 \d+ 件较差的同名装备并获得金币和碎片$/,
+    );
+    const kept = await p.evaluate(
+      (id) => s.bag.filter((o) => o.id === id && !o.lock).length,
+      craftedId,
+    );
+    assert.ok(kept >= 1 && kept <= 70);
+    await setOre(100);
+    assert.deepEqual(await pressCraft("制作 ×6 · 90"), [6, 10, 6, 6]);
+    await click("‹ 返回制作");
+    await setOre(10);
+    assert.deepEqual(await pressCraft("制作 15"), [4, 10, null, 0]);
+    await setOre(3000);
+    await pickBatch("×10");
+    assert.deepEqual(await pressCraft("制作 ×10 · 150"), [6, 2850, 10, 10]);
+    await click("‹ 返回制作");
+    await pickBatch("×1");
+    assert.equal(await p.evaluate(() => craftBatch), 1);
+    assert.ok(
+      await p.getByRole("button", { name: "制作 15" }).last().isEnabled(),
+    );
     assert.deepEqual(
       await p.evaluate(() => {
         const piece = (base, bonus) => ({
@@ -1513,6 +1563,11 @@ async function run() {
       s.shards[1] = 100;
       craft(weapon.id);
       check(s.shards[1] === 55 && selected.a2 !== undefined, "噩梦制作");
+      craftBatch = 10;
+      s.shards[1] = 100;
+      craft(weapon.id);
+      check(s.shards[1] === 10 && crafted.n === 2, "噩梦批量制作");
+      craftBatch = 1;
       closePanel();
       s.bosses.fill(0);
       s.elites.fill(0);
@@ -1624,7 +1679,7 @@ async function run() {
     });
     assert.deepEqual(errors, []);
     console.log(
-      "通过：窄屏地图标题、独立统计、高难度六区布局、词条保底、失败品择优、背包分页、可强化候选、世界切换、双词条、定向掉落、效率统计、十二遗物、进阶塔、自动波次首领、旧档迁移、连击评分、折返风矢双向穿透和击杀去重、双星结界和星核脉冲、连射伤害逐行上叠、群攻数字固定、攻击前后摇与手动排队、伙伴扑击、行走、跳跃、突进、角色增删、同职业切换、共享背包、装备、强化、技能、首领、离线收益、存档、等级上限、职业配装、武器互斥、整套评分、后台强化、卷轴迁移、背包保留数量、评分淘汰、筛选、职业图鉴、制作返回、双重评分、自动战斗、冷却动画、存档导入导出、错误文件保护、六分支技能、长按加点、洗点和前置校验",
+      "通过：窄屏地图标题、独立统计、批量制作、高难度六区布局、词条保底、失败品择优、背包分页、可强化候选、世界切换、双词条、定向掉落、效率统计、十二遗物、进阶塔、自动波次首领、旧档迁移、连击评分、折返风矢双向穿透和击杀去重、双星结界和星核脉冲、连射伤害逐行上叠、群攻数字固定、攻击前后摇与手动排队、伙伴扑击、行走、跳跃、突进、角色增删、同职业切换、共享背包、装备、强化、技能、首领、离线收益、存档、等级上限、职业配装、武器互斥、整套评分、后台强化、卷轴迁移、背包保留数量、评分淘汰、筛选、职业图鉴、制作返回、双重评分、自动战斗、冷却动画、存档导入导出、错误文件保护、六分支技能、长按加点、洗点和前置校验",
     );
   } finally {
     await browser.close();
