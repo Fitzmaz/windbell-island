@@ -4551,6 +4551,7 @@ const titles = [
   "新增角色",
   "职业遗物",
   "挂机统计",
+  "制作完成",
 ];
 $("nav").innerHTML = [
   ["role", 0],
@@ -5104,7 +5105,7 @@ function equip() {
   }
   if (sold > previousSold)
     toast("同名重复装备已自动分解 " + (sold - previousSold) + " 件");
-  panel(craftScroll !== null ? 4 : 10);
+  panel(craftScroll !== null ? craftBack : 10);
 }
 function scrap(all = false) {
   const visible = new Set(displayedBag);
@@ -5117,7 +5118,9 @@ function scrap(all = false) {
     sell(o);
     return false;
   });
-  panel(craftScroll !== null ? 4 : pickerScroll !== null ? 9 : 1);
+  panel(
+    craftScroll !== null ? craftBack : pickerScroll !== null ? 9 : 1,
+  );
 }
 function forge(i) {
   let o = selected,
@@ -5134,7 +5137,10 @@ function forge(i) {
 }
 // 0 crafts as many as the materials allow; material limits still cap fixed sizes.
 let craftBatch = 1,
-  crafted = null;
+  crafted = null,
+  // Where the detail page returns to: the recipe list or the batch result page.
+  craftBack = null,
+  craftListScroll = null;
 function craftCount(d) {
   const afford = Math.floor(stock(gearWorld(d)) / craftCost(d));
   return craftBatch ? Math.min(craftBatch, afford) : afford;
@@ -5143,26 +5149,19 @@ function setCraftBatch(n) {
   craftBatch = n;
   panel(4);
 }
-function showCrafted(all) {
-  if (!crafted) return;
-  crafted.show = all;
-  // A drop can trim an unviewed copy while the batch is open, so re-pick from the bag.
-  if (!all) selected = crafted.items.find((x) => s.bag.includes(x)) || selected;
-  panel(6);
-}
 function viewCrafted(k) {
   const o = crafted && crafted.items[k];
   if (!o || !s.bag.includes(o)) return;
+  craftListScroll = $("sheet").scrollTop;
   selected = o;
+  craftBack = 14;
   panel(6);
-  // The picked detail sits below the whole list, so bring it into view.
-  const pick = $("craftedPick");
-  if (pick) pick.scrollIntoView();
 }
 function craftAgain() {
   if (crafted) craft(crafted.id, true);
 }
-// again reuses the open batch view: the previous batch is settled first and
+// Batches open the dedicated result page; a single craft still opens its detail.
+// again reuses the open result page: the previous batch is settled first and
 // the saved list scroll is kept, so returning still lands on the same recipe.
 function craft(id, again = false) {
   let d = catalog[id],
@@ -5201,21 +5200,24 @@ function craft(id, again = false) {
     .map((o) => ({ o, score: itemScore(o) }))
     .sort((x, y) => y.score - x.score || y.o.q - x.o.q || y.o.v - x.o.v);
   selected = ranked[0].o;
-  crafted = n > 1
-    ? { id, n, tally, items: ranked.map((x) => x.o), show: false }
-    : null;
-  panel(6);
+  crafted = n > 1 ? { id, n, tally, items: ranked.map((x) => x.o) } : null;
+  craftBack = n > 1 ? 14 : 4;
+  craftListScroll = null;
+  panel(n > 1 ? 14 : 6);
   if (again) $("sheet").scrollTop = 0;
 }
-// Defer cleanup until the user has seen the last roll and can lock or equip it.
+// Defer cleanup until the user leaves the result page or the opened detail.
 let craftScroll = null;
 function finishInspection() {
-  if (![6, 7].includes(page)) return;
-  craftScroll = null;
+  if (![6, 7, 14].includes(page)) return;
   const batch = crafted;
-  crafted = null;
+  crafted = craftBack = craftScroll = craftListScroll = null;
   const before = sold;
-  if (s.bag.includes(selected)) trimCopies(selected);
+  // A batch still settles when the last viewed piece was equipped or scrapped.
+  const seed = s.bag.includes(selected)
+    ? selected
+    : batch && (batch.items.find((x) => s.bag.includes(x)) || { id: batch.id });
+  if (seed) trimCopies(seed);
   const trimmed = sold - before;
   if (!trimmed) return;
   toast(
@@ -5373,23 +5375,28 @@ function sheetBack(i) {
       ? back("对比", "panel(9)")
       : back("详情", "panel(6)");
   if (i === 6) {
+    if (craftBack === 14) return back("制作完成", "panel(14)");
     if (craftScroll !== null) return back("制作", "panel(4)");
     if (pickerScroll !== null) return back("对比", "panel(9)");
     return back("背包", "panel(1)");
   }
+  if (i === 14) return back("制作", "panel(4)");
   return "";
 }
 function panel(i) {
+  if (i === 14 && !crafted) i = 4;
   if (page === 9 && (i === 6 || i === 7)) pickerScroll = $("sheet").scrollTop;
   if (page === 0 && i === 11) rosterScroll = $("sheet").scrollTop;
   if (i === 7 && page !== 7) forgeFromPicker = page === 9;
   let same = i === page,
     scroll = same ? $("sheet").scrollTop : 0;
+  // Coming back from a picked detail restores the position in the result list.
+  if (i === 14 && !same && craftListScroll !== null) scroll = craftListScroll;
   if (i !== 6 && i !== 7 && pickerScroll !== null) {
     if (i === 9) scroll = pickerScroll;
     pickerScroll = null;
   }
-  if (i !== 6 && i !== 7) {
+  if (![6, 7, 14].includes(i)) {
     if (i === 4 && craftScroll !== null) scroll = craftScroll;
     finishInspection();
   }
@@ -5655,11 +5662,58 @@ function panel(i) {
         btn(s.hat ? "隐藏帽子" : "显示帽子", "s.hat=!s.hat;panel(5)", true) +
           "<br>本机自动保存 · 离线最多 8 小时<br><small>清除本站数据将删除进度。离线仅结算普通地图，风铃塔需手动开始。</small>",
       );
+  if (i === 14) {
+    const recipe = catalog[crafted.id],
+      again = craftCount(recipe);
+    t =
+      card(
+        "<b>制作总览</b>　本次制作 " +
+          crafted.n +
+          " 件<br>" +
+          quality
+            .map((name, q) =>
+              crafted.tally[q]
+                ? '<span style="color:' +
+                  colors[q] +
+                  '">' +
+                  name +
+                  " " +
+                  crafted.tally[q] +
+                  "</span>"
+                : "",
+            )
+            .filter(Boolean)
+            .join("　") +
+          "<br>" +
+          btn(
+            again < 1
+              ? "再次制作 · 材料不足"
+              : again > 1
+                ? "再次制作 ×" + again + " · " + again * craftCost(recipe)
+                : "再次制作",
+            "craftAgain()",
+            true,
+            again < 1,
+          ),
+      ) +
+      (crafted.items
+        .map((x, k) => ({ x, k }))
+        .filter(({ x }) => s.bag.includes(x))
+        .map(({ x, k }) =>
+          card(
+            row(
+              "<b>" + itemScore(x) + " 分</b> · " + desc(x),
+              btn("查看", "viewCrafted(" + k + ")", true),
+            ),
+          ),
+        )
+        .join("") || card("本次成品已全部装备或分解。"));
+  }
   if (i === 6 || i === 7) {
     let p = d.p,
       e = w[p] === o;
     t = card(
-      (craftScroll !== null ? "<b>制作完成</b> · " : "") +
+      (craftBack === 4 ? "<b>制作完成</b> · " : "") +
         quality[o.q] +
         "　当前 " +
         itemScore(o) +
@@ -5685,62 +5739,6 @@ function panel(i) {
         "</b>",
     );
     if (i === 6) {
-      if (crafted) {
-        const again = craftCount(d);
-        t =
-          card(
-            "<b>制作总览</b>　本次制作 " +
-              crafted.n +
-              " 件<br>" +
-              quality
-                .map((name, q) =>
-                  crafted.tally[q]
-                    ? '<span style="color:' +
-                      colors[q] +
-                      '">' +
-                      name +
-                      " " +
-                      crafted.tally[q] +
-                      "</span>"
-                    : "",
-                )
-                .filter(Boolean)
-                .join("　") +
-              row(
-                btn("最高分", "showCrafted(false)", crafted.show) +
-                  btn("全部", "showCrafted(true)", !crafted.show),
-                btn(
-                  again < 1
-                    ? "再次制作 · 材料不足"
-                    : again > 1
-                      ? "再次制作 ×" + again + " · " + again * craftCost(d)
-                      : "再次制作",
-                  "craftAgain()",
-                  true,
-                  again < 1,
-                ),
-              ),
-          ) +
-          (crafted.show
-            ? crafted.items
-                .map((x, k) => ({ x, k }))
-                .filter(({ x }) => s.bag.includes(x))
-                .map(({ x, k }) =>
-                  card(
-                    row(
-                      desc(x) + "　" + itemScore(x) + " 分",
-                      x === selected
-                        ? btn("当前", "void 0", false, true)
-                        : btn("查看", "viewCrafted(" + k + ")", true),
-                    ),
-                  ),
-                )
-                .join("")
-            : "") +
-          '<div id="craftedPick">' +
-          t +
-          "</div>";
-      }
       t +=
         (!e && w[p]
           ? card(

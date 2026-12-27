@@ -453,41 +453,54 @@ async function run() {
       .getByRole("button", { name: "制作 ×200 · 3000" })
       .last()
       .scrollIntoViewIfNeeded();
-    assert.deepEqual(await pressCraft("制作 ×200 · 3000"), [6, 0, 200, 200]);
+    assert.deepEqual(await pressCraft("制作 ×200 · 3000"), [14, 0, 200, 200]);
     const craftedId = await p.evaluate(() => selected.id);
     assert.match(
       await p.locator("#sheet .card").first().innerText(),
       /^制作总览[\s\u3000]*本次制作 200 件/,
     );
-    assert.doesNotMatch(
-      await p.locator("#sheet .card").nth(1).innerText(),
-      /本次制作/,
-    );
-    // 制作总览: switch between the best piece and the full list.
     assert.equal(
       await p
         .getByRole("button", { name: "再次制作 · 材料不足", exact: true })
         .isDisabled(),
       true,
     );
-    await pickBatch("全部");
-    const viewAll = p
+    // The result page lists every piece by score; 查看 opens the shared detail page.
+    const rows = p
       .locator("#sheet")
       .getByRole("button", { name: "查看", exact: true });
-    assert.equal(await viewAll.count(), 199);
-    await viewAll.nth(150).click();
-    assert.deepEqual(
-      await p.evaluate(() => [
-        selected === crafted.items[151],
-        $("sheet").scrollTop > 0,
-      ]),
-      [true, true],
-    );
-    await pickBatch("最高分");
+    assert.equal(await rows.count(), 200);
     assert.equal(
-      await p.evaluate(() => selected === crafted.items[0]),
+      await p.evaluate(() => {
+        const scores = [...document.querySelectorAll("#sheet .card")]
+          .slice(1)
+          .map((c) => Number(c.innerText.match(/(\d+) 分/)[1]));
+        return (
+          scores.length === 200 &&
+          scores.every((v, i) => !i || scores[i - 1] >= v)
+        );
+      }),
       true,
     );
+    await rows.nth(150).click();
+    assert.equal(
+      await p.evaluate(() => page === 6 && selected === crafted.items[150]),
+      true,
+    );
+    assert.doesNotMatch(
+      await p.locator("#sheet .card").first().innerText(),
+      /制作完成/,
+    );
+    await click("‹ 返回制作完成");
+    assert.equal(await p.evaluate(() => page), 14);
+    // 分解 from the detail returns to the result page without settling the batch.
+    await rows.nth(150).click();
+    await click("分解");
+    assert.deepEqual(
+      await p.evaluate(() => [page, s.bag.includes(crafted.items[150])]),
+      [14, false],
+    );
+    assert.equal(await rows.count(), 199);
     await click("‹ 返回制作");
     assert.match(
       await p.locator("#toast").innerText(),
@@ -500,7 +513,7 @@ async function run() {
     assert.ok(kept >= 1 && kept <= 70);
     await setOre(100);
     await p.evaluate(() => ($("sheet").scrollTop = 120));
-    assert.deepEqual(await pressCraft("制作 ×6 · 90"), [6, 10, 6, 6]);
+    assert.deepEqual(await pressCraft("制作 ×6 · 90"), [14, 10, 6, 6]);
     // 再次制作 keeps the recipe and batch size and settles the previous batch.
     assert.equal(
       await p
@@ -510,7 +523,7 @@ async function run() {
     );
     await p.evaluate(() => {
       s.ore = 100;
-      panel(6);
+      panel(14);
     });
     const again = await p.evaluate(() => {
       const before = sold;
@@ -519,7 +532,7 @@ async function run() {
         .click();
       return [page, crafted.n, sold - before, $("sheet").scrollTop, s.ore];
     });
-    assert.equal(again[0], 6);
+    assert.equal(again[0], 14);
     assert.equal(again[1], 6);
     assert.ok(again[2] >= 0 && again[2] <= 6);
     assert.equal(again[3], 0);
@@ -530,7 +543,7 @@ async function run() {
     assert.deepEqual(await pressCraft("制作 15"), [4, 10, null, 0]);
     await setOre(3000);
     await pickBatch("×10");
-    assert.deepEqual(await pressCraft("制作 ×10 · 150"), [6, 2850, 10, 10]);
+    assert.deepEqual(await pressCraft("制作 ×10 · 150"), [14, 2850, 10, 10]);
     await click("‹ 返回制作");
     await pickBatch("×1");
     assert.equal(await p.evaluate(() => craftBatch), 1);
